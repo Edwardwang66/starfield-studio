@@ -1,0 +1,303 @@
+import Foundation
+import Combine
+import CryptoKit
+import Security
+
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        // Never forward captured data or pairing credentials to a redirect target.
+        completionHandler(nil)
+    }
+}
+
+/// All mutable queue state lives on `queue`. Uploads stream from saved files,
+/// never retain a RAW burst in RAM, and never remove the original DNG.
+final class MacSync: ObservableObject {
+    static let shared = MacSync()
+    @Published private(set) var status = "尚未配置 Mac 同步"
+    @Published private(set) var pendingCount = 0
+    @Published private(set) var enabled = false
+    @Published private(set) var isUploading = false
+
+    private let queue = DispatchQueue(label: "StarCapture.mac-sync", qos: .utility)
+    private let defaults = UserDefaults.standard
+    private var state = UploadQueueState()
+    private var active = false
+    private var configured = false
+    private var endpoint = ""
+    private var sessionID = ""
+    private var retryDelay: TimeInterval = 5
+    private var retry: DispatchWorkItem?
+    private var storageError: String?
+    private lazy var network: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 600
+        config.httpMaximumConnectionsPerHost = 1
+        // Foreground acquisition is intentional. Relaunch resumes persisted work.
+        return URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
+    }()
+    private var documents: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+    private var queueFile: URL { documents.appendingPathComponent("MacSync/queue.json") }
+
+    private init() {
+        endpoint = defaults.string(forKey: "sync.endpoint") ?? ""
+        sessionID = defaults.string(forKey: "sync.session") ?? ""
+        configured = defaults.bool(forKey: "sync.enabled")
+        enabled = configured
+        queue.async {
+            do {
+                if FileManager.default.fileExists(atPath: self.queueFile.path) {
+                    self.state = try JSONDecoder().decode(UploadQueueState.self, from: Data(contentsOf: self.queueFile))
+                }
+                self.publish(self.configured ? "等待同步" : "同步已暂停")
+                self.pump()
+            } catch {
+                // Never overwrite an unreadable durable queue with an empty one.
+                self.storageError = error.localizedDescription
+                self.publish("同步队列无法读取；原始照片仍保留。请导出 MacSync 文件夹排查。")
+            }
+        }
+    }
+
+    var savedEndpoint: String { defaults.string(forKey: "sync.endpoint") ?? "" }
+    var savedSession: String { defaults.string(forKey: "sync.session") ?? "" }
+
+    func configure(host: String, token: String, session: String, enabled: Bool) {
+        queue.async {
+            do {
+                let host = try SyncEndpoint.normalize(host)
+                let session = try SyncSession.normalize(session)
+                if !token.isEmpty { try self.saveToken(token, host: host) }
+                guard !enabled || self.readToken(host: host) != nil else { throw CaptureError.message("请填写 Mac 界面提供的配对密钥。") }
+                self.endpoint = host
+                self.sessionID = session
+                self.configured = enabled
+                self.defaults.set(host, forKey: "sync.endpoint")
+                self.defaults.set(session, forKey: "sync.session")
+                self.defaults.set(enabled, forKey: "sync.enabled")
+                DispatchQueue.main.async { self.enabled = enabled }
+                self.retry?.cancel()
+                self.retryDelay = 5
+                self.publish(enabled ? "配置已保存；新照片自动发送" : "同步已暂停；照片继续保存在手机")
+                self.pump()
+            } catch { self.publish(error.localizedDescription) }
+        }
+    }
+
+    func pause() {
+        queue.async {
+            self.configured = false
+            self.defaults.set(false, forKey: "sync.enabled")
+            self.retry?.cancel()
+            DispatchQueue.main.async { self.enabled = false }
+            self.publish("同步已暂停；正在传输的一张会完成")
+        }
+    }
+
+    func retryNow() {
+        queue.async {
+            self.retry?.cancel()
+            self.retryDelay = 5
+            self.pump()
+        }
+    }
+
+    /// Only invoked after the UI's explicit confirmation. Pausing is mandatory;
+    /// an in-flight request may already have reached its former destination.
+    func retargetPending(host: String, token: String, session: String) {
+        queue.async {
+            guard !self.configured, !self.active else {
+                self.publish("请先暂停同步，并等待当前一张传输结束，再更正目标。")
+                return
+            }
+            guard self.storageError == nil else {
+                self.publish("同步队列无法读取；请先处理队列文件错误。")
+                return
+            }
+            guard !self.state.pending.isEmpty else { self.publish("没有待传照片需要更正"); return }
+            do {
+                let host = try SyncEndpoint.normalize(host)
+                let session = try SyncSession.normalize(session)
+                let replacement = try self.state.retargetedPending(endpoint: host, sessionID: session)
+                if !token.isEmpty { try self.saveToken(token, host: host) }
+                guard self.readToken(host: host) != nil else { throw CaptureError.message("请填写新目标 Mac 的配对密钥。") }
+                let previous = self.state
+                self.state = replacement
+                do { try self.persist() }
+                catch { self.state = previous; throw error }
+                // Do not change the active configuration until queue persistence succeeds.
+                self.endpoint = host
+                self.sessionID = session
+                self.defaults.set(host, forKey: "sync.endpoint")
+                self.defaults.set(session, forKey: "sync.session")
+                self.defaults.set(true, forKey: "sync.enabled")
+                self.configured = true
+                DispatchQueue.main.async { self.enabled = true }
+                self.retry?.cancel()
+                self.retryDelay = 5
+                self.publish("待传照片的目标已更正，正在恢复同步")
+                self.pump()
+            } catch {
+                self.publish("更正未完成，原队列已保留：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    func enqueue(file: URL, capturedAt: String, frameType: String, rawMode: String) {
+        queue.async {
+            self.add(file: file, capturedAt: capturedAt, frameType: frameType, rawMode: rawMode)
+            self.pump()
+        }
+    }
+
+    /// Explicit archive recovery covers a crash between saving a DNG and queuing it.
+    func enqueueArchive(_ directory: URL) {
+        queue.async {
+            guard self.configured else { self.publish("先保存并启用 Mac 同步设置"); return }
+            do {
+                let manifestData = try Data(contentsOf: directory.appendingPathComponent("session.json"))
+                let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any] ?? [:]
+                let frameType = manifest["kind"] as? String ?? "light"
+                let rawMode = manifest["raw_mode"] as? String ?? "unknown"
+                let log = try String(contentsOf: directory.appendingPathComponent("frames.jsonl"), encoding: .utf8)
+                for line in log.split(separator: "\n") {
+                    guard let data = line.data(using: .utf8),
+                          let entry = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let filename = entry["filename"] as? String,
+                          URL(fileURLWithPath: filename).lastPathComponent == filename else { continue }
+                    let captured = entry["request_utc"] as? String ?? ""
+                    self.add(file: directory.appendingPathComponent(filename), capturedAt: captured, frameType: frameType, rawMode: rawMode)
+                }
+                self.pump()
+            } catch { self.publish("读取拍摄记录失败：\(error.localizedDescription)") }
+        }
+    }
+
+    private func add(file: URL, capturedAt: String, frameType: String, rawMode: String) {
+        guard configured, storageError == nil else { return }
+        let root = documents.standardizedFileURL.path + "/"
+        guard file.standardizedFileURL.path.hasPrefix(root) else { publish("仅同步 App 保存的照片"); return }
+        let record = UploadRecord(relativePath: String(file.standardizedFileURL.path.dropFirst(root.count)),
+                                  endpoint: endpoint, sessionID: sessionID, capturedAt: capturedAt,
+                                  frameType: frameType, rawMode: rawMode)
+        guard !state.completed.contains(record.key), !state.pending.contains(where: { $0.key == record.key }) else { return }
+        state.pending.append(record)
+        do { try persist(); publish("照片已加入同步队列") }
+        catch {
+            state.pending.removeLast()
+            publish("无法保存同步队列：\(error.localizedDescription)；可从拍摄文件夹重新同步")
+        }
+    }
+
+    private func persist() throws {
+        try FileManager.default.createDirectory(at: queueFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(state).write(to: queueFile, options: .atomic)
+    }
+
+    private func pump() {
+        guard configured, !active, storageError == nil else { return }
+        guard let item = state.pending.first else { publish("已同步全部排队照片"); return }
+        // The saved endpoint/session belongs to this record, not to current UI input.
+        guard let token = readToken(host: item.endpoint) else { publish("待传照片对应 Mac 缺少密钥，请重新配置该地址"); return }
+        let file = documents.appendingPathComponent(item.relativePath)
+        do {
+            let digest = try sha256(file)
+            var parts = URLComponents(string: item.endpoint + "/api/frames/iphone/" + item.id)!
+            parts.queryItems = [URLQueryItem(name: "session_id", value: item.sessionID),
+                                URLQueryItem(name: "filename", value: file.lastPathComponent),
+                                URLQueryItem(name: "captured_at", value: item.capturedAt),
+                                URLQueryItem(name: "frame_type", value: item.frameType ?? "light"),
+                                URLQueryItem(name: "raw_mode", value: item.rawMode ?? "unknown")]
+            guard let url = parts.url else { throw CaptureError.message("同步地址无效") }
+            var request = URLRequest(url: url)
+            request.httpMethod = "PUT"
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue(digest, forHTTPHeaderField: "X-Content-SHA256")
+            request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            active = true
+            publish("正在发送 \(file.lastPathComponent)")
+            network.uploadTask(with: request, fromFile: file) { _, response, error in
+                self.queue.async {
+                    self.active = false
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if error == nil && (200...299).contains(status) {
+                        let previous = self.state
+                        self.state.pending.removeAll { $0.id == item.id }
+                        self.state.completed.insert(item.key)
+                        do {
+                            try self.persist()
+                            self.retryDelay = 5
+                            self.publish("Mac 已接收 \(file.lastPathComponent)")
+                            self.pump()
+                        } catch {
+                            self.state = previous
+                            self.scheduleRetry("确认记录保存失败；将安全重试同一帧")
+                        }
+                    } else {
+                        let detail = error?.localizedDescription ?? "HTTP \(status)；检查密钥、会话 ID 和 Mac 状态"
+                        self.scheduleRetry("发送未完成：\(detail)")
+                    }
+                }
+            }.resume()
+        } catch {
+            scheduleRetry("等待重试：\(error.localizedDescription)")
+        }
+    }
+
+    private func scheduleRetry(_ message: String) {
+        publish(message)
+        retry?.cancel()
+        let work = DispatchWorkItem { self.pump() }
+        retry = work
+        queue.asyncAfter(deadline: .now() + retryDelay, execute: work)
+        retryDelay = min(120, retryDelay * 2)
+    }
+
+    private func sha256(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var digest = SHA256()
+        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty { digest.update(data: chunk) }
+        return digest.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func publish(_ message: String) {
+        let count = state.pending.count
+        let uploading = active
+        DispatchQueue.main.async {
+            self.status = message
+            self.pendingCount = count
+            self.isUploading = uploading
+        }
+    }
+
+    private func tokenQuery(_ host: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "StarCapture.MacSync", kSecAttrAccount as String: host]
+    }
+
+    private func saveToken(_ value: String, host: String) throws {
+        var query = tokenQuery(host)
+        let update = [kSecValueData as String: Data(value.utf8)]
+        let result = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if result == errSecItemNotFound {
+            query[kSecValueData as String] = Data(value.utf8)
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw CaptureError.message("无法保存配对密钥") }
+        } else if result != errSecSuccess { throw CaptureError.message("无法更新配对密钥") }
+    }
+
+    private func readToken(host: String) -> String? {
+        var query = tokenQuery(host)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
