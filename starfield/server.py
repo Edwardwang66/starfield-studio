@@ -1,0 +1,534 @@
+"""Authenticated field hub: durable originals, serial bounded preview processing."""
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import secrets
+import shutil
+import socket
+import threading
+import uuid
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .devices import CanonCapture, StableFolderWatcher, IMAGE_SUFFIXES
+from .processing import LiveStack
+
+MAX_UPLOAD = 256 * 1024 * 1024
+MAX_FRAMES = 4096
+DEVICES = {'canon', 'iphone'}
+IDENTIFIER = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def atomic_json(path, value):
+    temp = path.with_suffix('.tmp')
+    with temp.open('w', encoding='utf-8') as handle:
+        json.dump(value, handle, ensure_ascii=False, allow_nan=False)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temp, path)
+
+
+def load_token(data_dir):
+    path = data_dir / 'access-token'
+    if not path.exists():
+        path.write_text(secrets.token_urlsafe(32), encoding='utf-8')
+        path.chmod(0o600)
+    return path.read_text(encoding='utf-8').strip()
+
+
+class Hub:
+    def __init__(self, root, token=None, max_side=2048):
+        self.root = Path(root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / 'sessions').mkdir(exist_ok=True)
+        (self.root / 'incoming').mkdir(exist_ok=True)
+        self.token = token or os.getenv('STARFIELD_TOKEN') or load_token(self.root)
+        if len(self.token) < 24:
+            raise ValueError('Use an access token with at least 24 characters.')
+        self.max_side = max_side
+        self.lock = threading.RLock()
+        self.jobs = queue.Queue()
+        self.busy = False
+        self.stopping = threading.Event()
+        self.engines = {}
+        self.stacks = {}
+        self.logs = []
+        self.last_phone = None
+        self.canon, self.watcher = CanonCapture(), StableFolderWatcher()
+        self.remote_url = os.getenv('STARFIELD_REMOTE_URL', '').rstrip('/')
+        self.remote_token = os.getenv('STARFIELD_REMOTE_TOKEN', '')
+        if self.remote_url and not self.remote_token:
+            raise ValueError('STARFIELD_REMOTE_TOKEN is required for a remote worker.')
+        pointer = self.root / 'current.json'
+        if pointer.exists():
+            sid = json.loads(pointer.read_text())['id']
+            if not IDENTIFIER.fullmatch(sid):
+                raise ValueError('Invalid saved session identifier')
+            self.document = json.loads((self.root / 'sessions' / sid / 'session.json').read_text(encoding='utf-8'))
+            # Replay original files into a fresh stream; never resume with an empty
+            # accumulator while displaying the previous count.
+            self.document['generation'] = uuid.uuid4().hex
+            for item in self.document['frames']:
+                if item['status'] not in ('excluded', 'calibration'):
+                    item.update(status='queued', error=None)
+                    self.jobs.put(item)
+            self.save()
+        else:
+            self.new_session('First light')
+        self.thread = threading.Thread(target=self.process, name='stack-queue', daemon=True)
+
+    def save(self):
+        folder = self.root / 'sessions' / self.document['session']['id']
+        folder.mkdir(parents=True, exist_ok=True)
+        atomic_json(folder / 'session.json', self.document)
+        atomic_json(self.root / 'current.json', {'id': self.document['session']['id']})
+
+    def log(self, message, level='info'):
+        with self.lock:
+            self.logs.append({'time': now(), 'message': str(message), 'level': level})
+            self.logs = self.logs[-100:]
+
+    def idle_required(self):
+        if self.busy or not self.jobs.empty() or self.canon.status()['running'] or self.watcher.status()['running']:
+            raise HTTPException(409, 'Stop acquisition and wait for queued frames before changing sessions or resetting.')
+
+    def new_session(self, name):
+        with self.lock:
+            self.idle_required()
+            self.document = {'session': {'id': uuid.uuid4().hex, 'name': name, 'created_at': now()},
+                             'generation': uuid.uuid4().hex, 'frames': []}
+            self.engines, self.stacks = {}, {}
+            self.save()
+            return self.document['session']
+
+    def open_session(self, sid):
+        if not IDENTIFIER.fullmatch(sid):
+            raise HTTPException(422, 'Invalid session ID')
+        with self.lock:
+            self.idle_required()
+            path = self.root / 'sessions' / sid / 'session.json'
+            if not path.is_file():
+                raise HTTPException(404, 'Session not found')
+            self.document = json.loads(path.read_text(encoding='utf-8'))
+            self.document['generation'] = uuid.uuid4().hex
+            self.engines, self.stacks = {}, {}
+            for item in self.document['frames']:
+                if item['status'] not in ('excluded', 'calibration'):
+                    item.update(status='queued', error=None)
+                    self.jobs.put(item)
+            self.save()
+            return self.document['session']
+
+    def reset(self, device):
+        with self.lock:
+            self.idle_required()
+            for item in self.document['frames']:
+                if item['device'] == device:
+                    item['status'] = 'excluded'
+            self.document['generation'] = uuid.uuid4().hex
+            self.engines.pop(device, None)
+            self.stacks.pop(device, None)
+            self.save()
+            self.log(f'{device}: started a new stack; original files retained.')
+
+    def ingest(self, temp, device, frame_id, filename, digest, session_id, captured_at=None,
+               frame_type='light', raw_mode='unknown'):
+        with self.lock:
+            if self.stopping.is_set():
+                raise HTTPException(503, 'Server is stopping; retry after restart.')
+            active = session_id == self.document['session']['id']
+            target = self.document
+            archive = self.root / 'sessions' / session_id / 'session.json'
+            if not active:
+                if not archive.is_file():
+                    raise HTTPException(409, 'Unknown session. Use a session ID from this Mac.')
+                target = json.loads(archive.read_text(encoding='utf-8'))
+            for item in target['frames']:
+                if item['device'] == device and item['id'] == frame_id:
+                    if item['sha256'] != digest:
+                        raise HTTPException(409, 'This frame ID already has different content.')
+                    return item.copy(), False
+            for item in target['frames']:
+                if item['device'] == device and item['sha256'] == digest:
+                    return item.copy(), False
+            if len(target['frames']) >= MAX_FRAMES:
+                raise HTTPException(413, 'Session limit reached; create a new session after processing finishes.')
+            if active and self.jobs.qsize() >= 128:
+                raise HTTPException(503, 'Processing queue is full; original remains on device, retry later.')
+            suffix = Path(filename).suffix.lower()
+            destination = self.root / 'sessions' / session_id / 'originals' / device / (frame_id + suffix)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(temp, destination)
+            item = {'id': frame_id, 'device': device, 'filename': filename, 'sha256': digest,
+                    'path': str(destination.relative_to(self.root)), 'received_at': now(),
+                    'captured_at': captured_at, 'bytes': destination.stat().st_size,
+                    'frame_type': frame_type, 'raw_mode': raw_mode,
+                    'status': 'calibration' if frame_type == 'dark' else 'queued', 'error': None}
+            target['frames'].append(item)
+            if active:
+                self.save()
+            else:
+                atomic_json(archive, target)
+                self.log(f'Saved delayed {device} upload to archived session {session_id}; reopen it to stack.')
+            # Acknowledge only after the durable file and manifest exist.
+            if active and frame_type == 'light':
+                self.jobs.put(item)
+            if device == 'iphone':
+                self.last_phone = now()
+            return item.copy(), True
+
+    def ingest_path(self, path, device, session_id):
+        path = Path(path)
+        if path.stat().st_size > MAX_UPLOAD:
+            raise ValueError('File exceeds the 256 MiB upload limit')
+        temp = self.root / 'incoming' / (uuid.uuid4().hex + '.part')
+        digest = hashlib.sha256()
+        try:
+            with path.open('rb') as source, temp.open('wb') as out:
+                total = 0
+                while chunk := source.read(1024*1024):
+                    total += len(chunk)
+                    if total > MAX_UPLOAD:
+                        raise ValueError('File grew beyond upload limit')
+                    digest.update(chunk)
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            # Content identity prevents repeated watcher notifications accumulating twice.
+            return self.ingest(temp, device, digest.hexdigest(), path.name, digest.hexdigest(), session_id)
+        finally:
+            temp.unlink(missing_ok=True)
+
+    def engine(self, device):
+        if device not in self.engines:
+            sid = self.document['session']['id']
+            stream = f'{sid}-{device}-{self.document["generation"]}'
+            folder = self.root / 'sessions' / sid / 'outputs' / device / self.document['generation']
+            if self.remote_url:
+                from .remote import RemoteStack
+                self.engines[device] = RemoteStack(self.remote_url, self.remote_token, stream, folder)
+            else:
+                self.engines[device] = LiveStack(folder, max_side=self.max_side, backend='cpu')
+        return self.engines[device]
+
+    def process(self):
+        while not self.stopping.is_set():
+            try:
+                with self.lock:
+                    item = self.jobs.get_nowait()
+                    self.busy = True
+                    item['status'] = 'processing'
+                    self.save()
+            except queue.Empty:
+                self.stopping.wait(.05)
+                continue
+            try:
+                with self.lock:
+                    engine = self.engine(item['device'])
+                result = engine.add_frame(self.root / item['path'])
+                with self.lock:
+                    item['status'] = 'stacked' if result.get('accepted') else 'rejected'
+                    item['error'] = result.get('reason')
+                    if result.get('accepted'):
+                        result = dict(result)
+                        for key in ('preview', 'linear'):
+                            value = result.pop(key, None)
+                            if value:
+                                result[key + '_url'] = '/api/files/' + Path(value).resolve().relative_to(self.root / 'sessions').as_posix()
+                        if self.remote_url:
+                            result['linear_url'] = f'/api/export/{item["device"]}'
+                        result.pop('remote_linear_url', None)
+                        self.stacks[item['device']] = result
+                    self.log(f'{item["device"]}: {item["filename"]} — {item["status"]}')
+            except Exception as exc:
+                with self.lock:
+                    item.update(status='error', error=str(exc))
+                    self.log(f'{item["device"]}: {exc}', 'error')
+            finally:
+                with self.lock:
+                    self.busy = False
+                    self.save()
+                    self.jobs.task_done()
+
+    def state(self):
+        with self.lock:
+            return json.loads(json.dumps({'session': self.document['session'],
+                'devices': {'canon': self.canon.status(), 'watcher': self.watcher.status(),
+                            'iphone': {'state': 'received' if self.last_phone else 'waiting', 'last_seen': self.last_phone}},
+                'frames': [{k: v for k, v in item.items() if k != 'path'} for item in self.document['frames'][-300:]],
+                'stacks': self.stacks, 'logs': self.logs, 'queue_count': self.jobs.qsize(), 'busy': self.busy,
+                'total_frames': len(self.document['frames']),
+                'pending_frames': sum(f['status'] in ('queued', 'processing') for f in self.document['frames']),
+                'failed_frames': sum(f['status'] in ('rejected', 'error') for f in self.document['frames']),
+                'remote': {'configured': bool(self.remote_url), 'mode': 'remote' if self.remote_url else 'local CPU'},
+                'limits': {'max_upload_bytes': MAX_UPLOAD, 'working_max_side': self.max_side, 'max_session_frames': MAX_FRAMES}}))
+
+    def close(self):
+        self.stopping.set()
+        self.canon.stop()
+        self.watcher.stop()
+        if self.thread.is_alive():
+            self.thread.join(timeout=30)
+
+
+class SessionInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class OpenSessionInput(BaseModel):
+    id: str
+
+
+class CaptureInput(BaseModel):
+    interval_seconds: float = Field(default=1, ge=0, le=3600)
+    frames: int = Field(default=0, ge=0, le=4096)
+
+
+class DeviceInput(BaseModel):
+    device: str
+
+
+class WatchInput(DeviceInput):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+def device_check(device):
+    if device not in DEVICES:
+        raise HTTPException(422, 'Device must be iphone or canon.')
+
+
+def create_app(data_dir=None, token=None, max_side=2048):
+    hub = Hub(data_dir or os.getenv('STARFIELD_DATA_DIR', '~/.starfield-studio'), token, max_side)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        hub.thread.start()
+        yield
+        await asyncio.to_thread(hub.close)
+
+    app = FastAPI(title='Starfield Studio', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.hub = hub
+    uploads = asyncio.Semaphore(2)
+
+    @app.middleware('http')
+    async def protect(request, call_next):
+        if request.url.path.startswith('/api/') and request.url.path != '/api/health':
+            given = request.headers.get('authorization', '')
+            if not hmac.compare_digest(given, 'Bearer ' + hub.token):
+                return JSONResponse({'detail': 'Enter the access token shown by the Mac launcher.'}, status_code=401)
+        response = await call_next(request)
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Content-Security-Policy'] = "default-src 'self'; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'"
+        return response
+
+    @app.get('/api/health')
+    def health():
+        return {'ok': True, 'service': 'Starfield Studio', 'version': '0.1.0'}
+
+    @app.get('/api/state')
+    def state(request: Request):
+        data = hub.state()
+        addresses = []
+        try:
+            addresses = sorted({r[4][0] for r in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                                if not r[4][0].startswith('127.')})
+        except OSError:
+            pass
+        port = request.url.port or 80
+        data['connection_urls'] = [f'http://{address}:{port}' for address in addresses]
+        return data
+
+    @app.post('/api/session')
+    def session(body: SessionInput):
+        return hub.new_session(body.name)
+
+    @app.get('/api/sessions')
+    def sessions():
+        with hub.lock:
+            entries = [json.loads(p.read_text(encoding='utf-8'))['session']
+                       for p in (hub.root / 'sessions').glob('*/session.json')]
+        return {'sessions': sorted(entries, key=lambda x: x['created_at'], reverse=True)}
+
+    @app.post('/api/session/open')
+    def open_session(body: OpenSessionInput):
+        return hub.open_session(body.id)
+
+    @app.post('/api/reset')
+    def reset(body: DeviceInput):
+        device_check(body.device)
+        hub.reset(body.device)
+        return {'ok': True}
+
+    @app.post('/api/retry')
+    def retry(body: DeviceInput):
+        device_check(body.device)
+        with hub.lock:
+            count = 0
+            for item in hub.document['frames']:
+                if item['device'] == body.device and item['status'] in ('error', 'rejected'):
+                    if hub.jobs.qsize() >= 128:
+                        break
+                    item.update(status='queued', error=None)
+                    hub.jobs.put(item)
+                    count += 1
+            hub.save()
+        return {'queued': count}
+
+    @app.put('/api/frames/{device}/{frame_id}')
+    async def frame_upload(request: Request, device: str, frame_id: str, session_id: str,
+                           filename: str, captured_at: str | None = None,
+                           frame_type: str = 'light', raw_mode: str = 'unknown'):
+        device_check(device)
+        if frame_type not in ('light', 'dark') or raw_mode not in ('unknown', 'bayer_raw', 'apple_proraw'):
+            raise HTTPException(422, 'Invalid frame type or RAW mode')
+        if not IDENTIFIER.fullmatch(frame_id) or not IDENTIFIER.fullmatch(session_id):
+            raise HTTPException(422, 'Invalid frame or session identifier')
+        if len(filename) > 240 or '/' in filename or '\\' in filename or Path(filename).suffix.lower() not in IMAGE_SUFFIXES:
+            raise HTTPException(422, 'Use a RAW, TIFF, PNG or JPEG filename without directory components.')
+        if captured_at and len(captured_at) > 100:
+            raise HTTPException(422, 'Invalid capture timestamp')
+        claimed = request.headers.get('x-content-sha256')
+        if claimed and not re.fullmatch('[a-fA-F0-9]{64}', claimed):
+            raise HTTPException(422, 'Invalid SHA-256 header')
+        async with uploads:
+            temp = hub.root / 'incoming' / (uuid.uuid4().hex + '.part')
+            digest, size = hashlib.sha256(), 0
+            try:
+                if shutil.disk_usage(hub.root).free < MAX_UPLOAD + 256*1024*1024:
+                    raise HTTPException(507, 'Not enough free disk space.')
+                with temp.open('wb') as out:
+                    async for chunk in request.stream():
+                        size += len(chunk)
+                        if size > MAX_UPLOAD:
+                            raise HTTPException(413, 'Frame exceeds the 256 MiB limit.')
+                        out.write(chunk)
+                        digest.update(chunk)
+                    out.flush()
+                    os.fsync(out.fileno())
+                if size == 0 or (claimed and not hmac.compare_digest(claimed.lower(), digest.hexdigest())):
+                    raise HTTPException(422, 'Empty upload or checksum mismatch; retry original file.')
+                item, created = hub.ingest(temp, device, frame_id, filename, digest.hexdigest(), session_id,
+                                           captured_at, frame_type, raw_mode)
+                item.pop('path', None)
+                return JSONResponse(item, status_code=201 if created else 200)
+            finally:
+                temp.unlink(missing_ok=True)
+
+    @app.get('/api/files/{relative:path}')
+    def get_file(relative: str):
+        base = (hub.root / 'sessions').resolve()
+        path = (base / relative).resolve()
+        if not path.is_relative_to(base) or not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
+            raise HTTPException(404, 'File not found')
+        return FileResponse(path)
+
+    @app.get('/api/export/{device}')
+    def export(device: str):
+        device_check(device)
+        with hub.lock:
+            if hub.busy or device not in hub.engines:
+                raise HTTPException(409, 'Wait until a stack is available and processing is idle.')
+            engine = hub.engines[device]
+            if not hasattr(engine, 'export_linear'):
+                raise HTTPException(400, 'Use the local stack download link.')
+        path = engine.export_linear()
+        return FileResponse(path, filename=f'{device}-linear.tiff')
+
+    @app.get('/api/canon/detect')
+    def detect():
+        try:
+            return {'cameras': hub.canon.detect()}
+        except Exception as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @app.post('/api/canon/start')
+    def canon_start(body: CaptureInput):
+        with hub.lock:
+            sid = hub.document['session']['id']
+            folder = hub.root / 'sessions' / sid / 'tether'
+            try:
+                hub.canon.start(folder, lambda p: hub.ingest_path(p, 'canon', sid),
+                                interval_seconds=body.interval_seconds, frames=body.frames)
+            except Exception as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return hub.canon.status()
+
+    @app.post('/api/canon/stop')
+    def canon_stop():
+        hub.canon.stop()
+        return hub.canon.status()
+
+    @app.post('/api/watch/start')
+    def watch(body: WatchInput):
+        device_check(body.device)
+        path = Path(body.path).expanduser().resolve()
+        if not path.is_dir() or path.is_relative_to(hub.root):
+            raise HTTPException(422, 'Choose an existing download folder outside the Studio data directory.')
+        with hub.lock:
+            sid = hub.document['session']['id']
+            try:
+                hub.watcher.start(path, lambda p: hub.ingest_path(p, body.device, sid))
+            except Exception as exc:
+                raise HTTPException(409, str(exc)) from exc
+        return hub.watcher.status()
+
+    @app.post('/api/watch/stop')
+    def watch_stop():
+        hub.watcher.stop()
+        return hub.watcher.status()
+
+    @app.post('/api/demo')
+    def demo():
+        # Dedicated session keeps simulated images out of a real observation.
+        hub.new_session('Demo — synthetic stars')
+        import cv2
+        import numpy as np
+        import tifffile
+        with hub.lock:
+            sid = hub.document['session']['id']
+            rng = np.random.default_rng(253)
+            sky = np.zeros((384, 512, 3), dtype=np.float32)
+            for _ in range(90):
+                x, y = rng.integers(20, 364), rng.integers(20, 492)
+                sky[x, y] = rng.uniform(.2, .9)
+            sky = cv2.GaussianBlur(sky, (0, 0), 1)
+            for device in ('iphone', 'canon'):
+                for index in range(6):
+                    shift = np.float32([[1, 0, index*.7], [0, 1, index*.4]])
+                    image = cv2.warpAffine(sky, shift, (512, 384)) + .025
+                    image += rng.normal(0, .006 if device == 'iphone' else .003, image.shape)
+                    path = hub.root / 'incoming' / f'demo-{device}-{index}.tiff'
+                    try:
+                        tifffile.imwrite(path, np.clip(image, 0, 1).astype(np.float32), photometric='rgb')
+                        hub.ingest_path(path, device, sid)
+                    finally:
+                        path.unlink(missing_ok=True)
+        return {'ok': True, 'session_id': sid, 'frames': 12, 'synthetic': True}
+
+    static = Path(__file__).parent / 'static'
+    if static.exists():
+        app.mount('/static', StaticFiles(directory=static), name='static')
+
+        @app.get('/')
+        def index():
+            return FileResponse(static / 'index.html')
+
+    return app
