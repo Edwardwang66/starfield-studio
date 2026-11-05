@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Starfield Studio · 星空采集工作台</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Starfield Studio 首页"><span class="brand-icon">✦</span><span>STARFIELD <strong>STUDIO</strong><small>星空采集工作台</small></span></a>
+    <div class="top-status"><span class="status-pill" id="connection-status"><i></i>尚未连接</span><button class="quiet compact" id="lock-button" type="button">连接设置</button></div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="side-heading">CAPTURE CONTROL <span>01</span></div>
+      <section class="control-section">
+        <div class="section-label">拍摄会话</div>
+        <h2 id="session-name">等待建立会话</h2>
+        <div class="session-id" id="session-id">—</div>
+        <form id="session-form"><label for="new-session-name">新会话名称</label><div class="inline-input"><input id="new-session-name" required maxlength="80" placeholder="例如：猎户座 · 山顶"><button type="submit" class="square" aria-label="创建新会话">＋</button></div></form>
+        <p class="hint">新会话保留旧数据；手机需更新会话 ID。</p>
+        <form id="session-open-form"><label for="session-select">打开已有会话</label><div class="inline-input"><select id="session-select" required aria-label="选择已有拍摄会话"><option value="">连接后加载会话</option></select><button type="submit" class="secondary">打开</button></div></form>
+        <p class="hint">打开会话会用其已有原始图像重建合成。</p>
+      </section>
+      <section class="control-section">
+        <div class="source-head"><span class="source-icon">▣</span><div><h3>Canon EOS R5 II</h3><span class="source-sub">USB 联机采集</span></div><span class="dot" id="canon-dot"></span></div>
+        <p class="device-message" id="canon-status">等待检测 USB 相机</p>
+        <button id="detect-button" class="secondary full" type="button">检测相机</button>
+        <form id="canon-form">
+          <div class="field-pair"><label>帧数<input id="canon-frames" type="number" min="1" max="4096" value="32" required></label><label>帧间等待 / 秒<input id="canon-interval" type="number" min="0" max="3600" step="0.1" value="1" required></label></div>
+          <div class="button-pair"><button class="primary" type="submit" id="capture-button">开始采集</button><button id="stop-button" class="secondary" type="button">停止</button></div>
+        </form>
+        <p class="hint">曝光、ISO、对焦在相机设置。请先关闭占用 USB 的 EOS Utility。</p>
+      </section>
+      <section class="control-section">
+        <div class="source-head"><span class="source-icon phone-icon">▯</span><div><h3>iPhone</h3><span class="source-sub">StarCapture · Wi-Fi / 热点</span></div><span class="dot" id="iphone-dot"></span></div>
+        <p class="device-message" id="iphone-status">等待手机传入第一张图像</p>
+        <button class="secondary full" id="pair-button" type="button">查看手机连接信息</button>
+        <p class="hint">在手机启动拍摄。RAW 先保存在手机，再自动传入当前会话。</p>
+      </section>
+      <section class="control-section">
+        <details><summary>通过文件夹同步</summary><p class="hint">也可接入 EOS Utility 下载目录；此模式由 EOS Utility 控制相机。</p>
+          <form id="watch-form"><label for="watch-path">Mac 上的完整文件夹路径</label><input id="watch-path" placeholder="/Users/you/Pictures/Canon" required><label for="watch-device">数据来源</label><select id="watch-device"><option value="canon">Canon</option><option value="iphone">iPhone</option></select><div class="button-pair"><button class="secondary" type="submit">开始同步</button><button class="quiet" id="watch-stop" type="button">停止</button></div></form>
+          <p class="device-message" id="watch-status">尚未监听文件夹</p>
+        </details>
+      </section>
+      <div class="sidebar-footer"><span class="small-star">✦</span><p>原始图像保留<br><strong>两台设备独立合成</strong></p></div>
+    </aside>
+    <main>
+      <div class="page-heading"><div><div class="eyebrow">OBSERVATION DESK</div><h1>让微弱的星光累积。</h1><p>一处采集、实时传输、逐帧合成。</p></div><button id="demo-button" class="secondary" type="button">运行模拟星场</button></div>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div class="metrics-bar"><div><span class="metric-title">已接收图像</span><strong id="metric-total">0</strong></div><div><span class="metric-title">待处理</span><strong id="metric-pending">0</strong></div><div><span class="metric-title">处理异常</span><strong id="metric-failed">0</strong></div><div class="compute-metric"><span class="metric-title">计算位置</span><strong id="compute-mode">等待连接</strong><span id="compute-detail">本地工作台</span></div></div>
+      <section class="preview-grid" aria-label="独立设备合成预览">
+        <article class="preview-card" data-device="canon">
+          <div class="card-header"><div><span class="stream-label">CAMERA / 01</span><h2>Canon <span>EOS R5 II</span></h2></div><span class="frame-badge" id="canon-count">0 帧</span></div>
+          <div class="image-stage" id="canon-stage"><img id="canon-preview" alt="Canon 实时堆栈预览" hidden><div class="empty-state" id="canon-empty"><div class="star-map"><span>✧</span><span>·</span><span>✦</span><span>·</span></div><strong>等待第一束星光</strong><p>连接相机或导入拍摄文件<br>合成结果将在这里逐帧更新</p></div><span class="preview-caption">拉伸预览 · 非线性显示</span></div>
+          <div class="image-tools"><div class="stream-metrics" id="canon-metrics">尚无合成测量</div><button class="quiet" data-reset="canon" type="button" title="重置实时合成，保留原始文件">重置合成</button></div>
+          <div class="export-row"><button class="secondary" data-download="canon:linear" type="button" disabled>↓ 线性 TIFF</button><button class="quiet" data-download="canon:preview" type="button" disabled>↓ 预览 PNG</button><button class="quiet" data-retry="canon" type="button">重试失败帧</button></div>
+        </article>
+        <article class="preview-card" data-device="iphone">
+          <div class="card-header"><div><span class="stream-label">PHONE / 02</span><h2>iPhone <span>StarCapture</span></h2></div><span class="frame-badge" id="iphone-count">0 帧</span></div>
+          <div class="image-stage" id="iphone-stage"><img id="iphone-preview" alt="iPhone 实时堆栈预览" hidden><div class="empty-state" id="iphone-empty"><div class="star-map alternate"><span>✧</span><span>·</span><span>✦</span><span>·</span></div><strong>从手机开始观察</strong><p>打开 StarCapture 并连接 Mac<br>每张 RAW 保存后自动传输</p></div><span class="preview-caption">拉伸预览 · 非线性显示</span></div>
+          <div class="image-tools"><div class="stream-metrics" id="iphone-metrics">尚无合成测量</div><button class="quiet" data-reset="iphone" type="button" title="重置实时合成，保留原始文件">重置合成</button></div>
+          <div class="export-row"><button class="secondary" data-download="iphone:linear" type="button" disabled>↓ 线性 TIFF</button><button class="quiet" data-download="iphone:preview" type="button" disabled>↓ 预览 PNG</button><button class="quiet" data-retry="iphone" type="button">重试失败帧</button></div>
+        </article>
+      </section>
+      <div class="comparison-note"><span>↔</span><p>两条数据流分别配准和合成，Canon 图像不会补入手机图像。传输时间用于追踪文件，<strong>不代表硬件同步曝光</strong>。</p></div>
+      <section class="bottom-grid">
+        <div class="panel"><div class="panel-heading"><h2>图像传输</h2><span id="transfer-count" class="muted">最近 50 张</span></div>
+          <form id="upload-form" class="drop-zone"><label for="upload-files">拖入图像，或选择文件</label><input id="upload-files" type="file" multiple accept=".dng,.cr3,.cr2,.tif,.tiff,.png,.jpg,.jpeg"><div class="upload-options"><select id="upload-device" aria-label="导入文件所属设备"><option value="canon">Canon 数据</option><option value="iphone">iPhone 数据</option></select><button class="secondary" id="upload-button" type="submit">导入所选文件</button></div><span class="hint" id="upload-progress">DNG / CR3 / TIFF / PNG / JPEG</span></form>
+          <div class="table-wrap"><table><thead><tr><th>文件</th><th>来源</th><th>状态</th><th>接收时间</th></tr></thead><tbody id="frame-list"><tr><td colspan="4" class="table-empty">没有收到文件</td></tr></tbody></table></div>
+        </div>
+        <div class="panel log-panel"><div class="panel-heading"><h2>会话记录</h2><span class="muted" id="last-refresh">等待状态</span></div><ol class="logs" id="logs"><li class="log-empty">连接工作台后显示设备与处理事件。</li></ol><div class="compute-note"><strong>可选远程计算</strong><p>在启动配置中连接 5090 工作站。远程故障时保留原始文件，恢复连接后点击“重试失败帧”。切换本地计算需修改启动配置并重启服务。</p></div></div>
+      </section>
+      <footer class="main-footer"><span>STARFIELD STUDIO</span><span>原始记录保留 · 现场可追溯</span></footer>
+    </main>
+  </div>
+  <div class="modal-backdrop" id="auth-modal"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button id="close-auth" class="close-button" type="button" aria-label="关闭连接设置" hidden>×</button><span class="modal-mark">✦</span><div class="eyebrow">LOCAL WORKSPACE</div><h2 id="auth-title">连接你的观测工作台</h2><p>输入启动 Mac 服务时显示的访问令牌。令牌仅保存在当前浏览器标签页。</p><form id="auth-form"><label for="token-input">访问令牌</label><input id="token-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="粘贴终端中显示的令牌"><p id="auth-error" class="error" role="alert"></p><button class="primary full" type="submit">连接工作台</button></form><p class="hint">手机与 Mac 应连接同一 Wi-Fi 或热点。</p></section></div>
+  <div class="modal-backdrop" id="pair-modal" hidden><section class="modal" role="dialog" aria-modal="true" aria-labelledby="pair-title"><button id="close-pair" class="close-button" type="button" aria-label="关闭">×</button><div class="eyebrow">PHONE LINK</div><h2 id="pair-title">连接 StarCapture</h2><p>在 iPhone 的 Mac 同步设置中填写以下信息。保持 App 在前台拍摄与传输。</p><label for="pair-host">Mac 局域网地址</label><input id="pair-host" readonly><p class="hint">使用启动脚本显示的局域网 URL；手机不能连接 localhost。</p><label for="pair-session">会话 ID</label><input id="pair-session" readonly><button id="copy-session" class="secondary full" type="button">复制会话 ID</button><label>访问令牌</label><button id="copy-token" class="secondary full" type="button">复制当前访问令牌</button><p class="hint">令牌可访问本服务。仅给你的手机；在可信局域网使用。</p></section></div>
+</body>
+</html>
