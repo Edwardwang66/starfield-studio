@@ -1,6 +1,12 @@
 /* Starfield Studio: no external scripts, fonts, telemetry, or image hosts. */
 'use strict';
 
+function pairingAddress(mode, urls, usbAddress, origin) {
+  if (mode === 'usb') return usbAddress || '';
+  return (urls || []).find(url => typeof url === 'string' && !/localhost|127\.0\.0\.1/.test(url)) ||
+    (['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname) ? '' : origin);
+}
+
 function describeError(payload) {
   const detail = payload && payload.detail !== undefined ? payload.detail : payload;
   if (Array.isArray(detail)) return detail.map(item => item && item.msg ? `${(item.loc || []).join('.')}: ${item.msg}` : String(item)).join('; ');
@@ -51,7 +57,7 @@ function formatMetricNumber(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber };
+if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress };
 
 if (typeof document !== 'undefined') {
   (() => {
@@ -217,9 +223,30 @@ if (typeof document !== 'undefined') {
 
     function updatePairing() {
       const urls = state && state.connection_urls || [];
-      const localOnly = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-      $('pair-host').value = urls.find(url => typeof url === 'string' && !/localhost|127\.0\.0\.1/.test(url)) || (localOnly ? '请填写启动脚本显示的 Mac 局域网 URL' : location.origin);
+      const mode = $('pair-mode').value;
+      $('pair-usb-panel').hidden = mode !== 'usb';
+      $('pair-host').value = pairingAddress(mode, urls, $('usb-interface').value, location.origin);
+      $('pair-host').placeholder = mode === 'usb' ? '检测 USB 后选择地址' : '请在 Mac 网络设置查看局域网地址';
       $('pair-session').value = state && state.session && state.session.id || '';
+    }
+
+    async function detectUSB() {
+      $('detect-usb').disabled = true;
+      $('usb-interface').replaceChildren(new Option('正在检测…', ''));
+      $('usb-status').textContent = '正在读取 Mac USB 网络…';
+      updatePairing();
+      try {
+        const result = await api('/api/iphone/usb');
+        const choices = result.candidates || [];
+        $('usb-interface').replaceChildren(new Option(choices.length ? '请选择对应的 USB 地址' : '没有可用 USB 地址', ''));
+        for (const item of choices) $('usb-interface').add(new Option(`${item.interface} · ${item.address}`, item.url));
+        if (choices.length === 1) $('usb-interface').value = choices[0].url;
+        $('usb-status').textContent = result.message || '检测完成；请试拍确认传输。';
+      } catch (error) {
+        $('usb-interface').replaceChildren(new Option('检测失败', ''));
+        $('usb-status').textContent = error.message;
+        if (error.status === 401) handleError(error);
+      } finally { $('detect-usb').disabled = false; updatePairing(); }
     }
 
     async function loadSessions(currentId) {
@@ -373,7 +400,10 @@ if (typeof document !== 'undefined') {
       });
     });
 
-    $('pair-button').addEventListener('click', () => { updatePairing(); $('pair-modal').hidden = false; $('close-pair').focus(); });
+    $('pair-button').addEventListener('click', () => { updatePairing(); $('pair-modal').hidden = false; $('close-pair').focus(); if ($('pair-mode').value === 'usb') detectUSB(); });
+    $('pair-mode').addEventListener('change', () => { updatePairing(); if ($('pair-mode').value === 'usb') detectUSB(); });
+    $('detect-usb').addEventListener('click', detectUSB);
+    $('usb-interface').addEventListener('change', updatePairing);
     $('close-pair').addEventListener('click', () => { $('pair-modal').hidden = true; $('pair-button').focus(); });
     $('pair-modal').addEventListener('click', event => { if (event.target === $('pair-modal')) $('close-pair').click(); });
     document.addEventListener('keydown', event => {

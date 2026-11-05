@@ -395,6 +395,11 @@ def create_app(data_dir=None, token=None, max_side=2048):
     def session(body: SessionInput):
         return hub.new_session(body.name)
 
+    @app.get('/api/iphone/usb')
+    def iphone_usb(request: Request):
+        from .usb_network import detect_usb_network
+        return detect_usb_network(request.url.port or 80)
+
     @app.get('/api/sessions')
     def sessions():
         with hub.lock:

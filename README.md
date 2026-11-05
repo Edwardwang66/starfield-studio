@@ -21,6 +21,8 @@ bash "Start Studio.command"
 
 ## 今晚的连接步骤
 
+**新增双 USB 选项：** Canon 和 iPhone 可各用一根数据线连接 Mac。控制台「查看手机连接信息」选择「USB 数据线（个人热点）」并检测 Mac USB 地址，再填入手机。需要手机支持并开启个人热点；详细步骤见 [双 USB 连接](docs/USB_SETUP.md)。原 Wi-Fi 方式保留。
+
 1. 两台设备各自上三脚架。Mac 与 iPhone 接同一个可信 Wi-Fi / 热点。无互联网也能本地运行。Mac 允许 Python 接受局域网连接；不要做路由器公网端口转发。
 2. Canon 用数据 USB 线接 Mac，设置静态照片、手动曝光、手动对焦及 **RAW-only**。在控制台探测相机并开始拍摄。曝光时间 / ISO 在相机上设置；UI 的间隔是每次下载结束之后的等待时间。
 3. USB 探测或拍摄失败时，停止 Studio 的 Canon USB 采集，启动 Canon 官方 EOS Utility，把自动下载目录设为一个独立文件夹，再在控制台监听该目录。两种方式不能同时占用相机。监听只导入启动后新完成的文件，已有文件可拖入 UI。先做 1 张验证，确保 R5 II 的 CR3 能被当前 LibRaw 解码。

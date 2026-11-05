@@ -35,7 +35,7 @@
         <p class="hint">曝光、ISO、对焦在相机设置。请先关闭占用 USB 的 EOS Utility。</p>
       </section>
       <section class="control-section">
-        <div class="source-head"><span class="source-icon phone-icon">▯</span><div><h3>iPhone</h3><span class="source-sub">StarCapture · Wi-Fi / 热点</span></div><span class="dot" id="iphone-dot"></span></div>
+        <div class="source-head"><span class="source-icon phone-icon">▯</span><div><h3>iPhone</h3><span class="source-sub">StarCapture · Wi-Fi / USB</span></div><span class="dot" id="iphone-dot"></span></div>
         <p class="device-message" id="iphone-status">等待手机传入第一张图像</p>
         <button class="secondary full" id="pair-button" type="button">查看手机连接信息</button>
         <p class="hint">在手机启动拍摄。RAW 先保存在手机，再自动传入当前会话。</p>
@@ -77,7 +77,12 @@
       <footer class="main-footer"><span>STARFIELD STUDIO</span><span>原始记录保留 · 现场可追溯</span></footer>
     </main>
   </div>
-  <div class="modal-backdrop" id="auth-modal"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button id="close-auth" class="close-button" type="button" aria-label="关闭连接设置" hidden>×</button><span class="modal-mark">✦</span><div class="eyebrow">LOCAL WORKSPACE</div><h2 id="auth-title">连接你的观测工作台</h2><p>输入启动 Mac 服务时显示的访问令牌。令牌仅保存在当前浏览器标签页。</p><form id="auth-form"><label for="token-input">访问令牌</label><input id="token-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="粘贴终端中显示的令牌"><p id="auth-error" class="error" role="alert"></p><button class="primary full" type="submit">连接工作台</button></form><p class="hint">手机与 Mac 应连接同一 Wi-Fi 或热点。</p></section></div>
-  <div class="modal-backdrop" id="pair-modal" hidden><section class="modal" role="dialog" aria-modal="true" aria-labelledby="pair-title"><button id="close-pair" class="close-button" type="button" aria-label="关闭">×</button><div class="eyebrow">PHONE LINK</div><h2 id="pair-title">连接 StarCapture</h2><p>在 iPhone 的 Mac 同步设置中填写以下信息。保持 App 在前台拍摄与传输。</p><label for="pair-host">Mac 局域网地址</label><input id="pair-host" readonly><p class="hint">使用启动脚本显示的局域网 URL；手机不能连接 localhost。</p><label for="pair-session">会话 ID</label><input id="pair-session" readonly><button id="copy-session" class="secondary full" type="button">复制会话 ID</button><label>访问令牌</label><button id="copy-token" class="secondary full" type="button">复制当前访问令牌</button><p class="hint">令牌可访问本服务。仅给你的手机；在可信局域网使用。</p></section></div>
+  <div class="modal-backdrop" id="auth-modal"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button id="close-auth" class="close-button" type="button" aria-label="关闭连接设置" hidden>×</button><span class="modal-mark">✦</span><div class="eyebrow">LOCAL WORKSPACE</div><h2 id="auth-title">连接你的观测工作台</h2><p>输入启动 Mac 服务时显示的访问令牌。令牌仅保存在当前浏览器标签页。</p><form id="auth-form"><label for="token-input">访问令牌</label><input id="token-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="粘贴终端中显示的令牌"><p id="auth-error" class="error" role="alert"></p><button class="primary full" type="submit">连接工作台</button></form><p class="hint">手机可使用同一 Wi-Fi，或 USB 个人热点连接 Mac。</p></section></div>
+  <div class="modal-backdrop" id="pair-modal" hidden><section class="modal" role="dialog" aria-modal="true" aria-labelledby="pair-title">
+    <button id="close-pair" class="close-button" type="button" aria-label="关闭">×</button><div class="eyebrow">PHONE LINK</div><h2 id="pair-title">连接 StarCapture</h2>
+    <label for="pair-mode">iPhone 连接方式</label><select id="pair-mode"><option value="wifi">Wi-Fi / 无线热点</option><option value="usb">USB 数据线（个人热点）</option></select>
+    <div id="pair-usb-panel" hidden><p class="hint">Canon 和 iPhone 分别接入 Mac。iPhone 开启个人热点并信任 Mac；需要套餐支持个人热点。在 Mac 网络设置确认 iPhone USB 已连接。先关闭两端 Wi-Fi 试传，确认照片走线。</p><button id="detect-usb" class="secondary full" type="button">检测 iPhone USB 网络</button><p id="usb-status" class="hint" role="status">尚未检测 USB 网络。</p><label for="usb-interface">Mac USB 网络地址</label><select id="usb-interface"><option value="">请先检测</option></select></div>
+    <p>在 iPhone 的 Mac 同步设置中填写下方信息，保持 App 前台。连接选项不会替你改变系统网络路由。</p><label for="pair-host">填入手机的 Mac 地址</label><input id="pair-host" readonly><p class="hint">手机不能连接 localhost。USB 模式使用检测到的 Mac USB 地址。</p><label for="pair-session">会话 ID</label><input id="pair-session" readonly><button id="copy-session" class="secondary full" type="button">复制会话 ID</button><label>访问令牌</label><button id="copy-token" class="secondary full" type="button">复制当前访问令牌</button><p class="hint">令牌仅给你的手机。</p>
+  </section></div>
 </body>
 </html>

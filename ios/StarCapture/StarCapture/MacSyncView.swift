@@ -7,6 +7,7 @@ struct MacSyncView: View {
     @State private var session = ""
     @State private var expanded = false
     @State private var confirmRetarget = false
+    @AppStorage("sync.connectionHint") private var connectionHint = "wifi"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -18,6 +19,14 @@ struct MacSyncView: View {
             Text(sync.status).font(.caption).foregroundStyle(.secondary)
             DisclosureGroup("连接设置", isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 10) {
+                    Picker("连接方式", selection: $connectionHint) {
+                        Text("Wi-Fi / 热点").tag("wifi")
+                        Text("USB（个人热点）").tag("usb")
+                    }.pickerStyle(.segmented)
+                    if connectionHint == "usb" {
+                        Text("用数据线连接并信任 Mac，开启 iPhone 个人热点。在 Mac 控制台选择 USB 并检测地址，将检测到的 Mac USB 地址填到下方。此模式需要套餐支持个人热点；关闭两端 Wi-Fi 后试拍确认走线。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     TextField("http://192.168.1.2:8765", text: $host)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                     SecureField("配对密钥（留空使用已保存密钥）", text: $token)
@@ -28,7 +37,7 @@ struct MacSyncView: View {
                         sync.configure(host: host, token: token, session: session, enabled: true)
                         token = ""
                     }.buttonStyle(.borderedProminent)
-                    Text("手机与 Mac 连接同一可信网络。先在 Mac 创建会话，再填写地址、密钥和会话 ID。每张 DNG 保存后自动发送；断线重试，原文件始终留在手机。")
+                    Text("先在 Mac 创建会话，再填写所选连接的 Mac 地址、密钥和会话 ID。每张 DNG 保存后自动发送；断线重试，原文件始终留在手机。连接方式选项用于设置引导，实际传输路径取决于填写的地址和系统路由。")
                         .font(.caption).foregroundStyle(.secondary)
                     Text("此连接同步文件，不是硬件同步快门。配对密钥保存在系统钥匙串。更换会话后，已排队照片仍发送到原会话。")
                         .font(.caption).foregroundStyle(.secondary)

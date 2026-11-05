@@ -44,8 +44,20 @@ def test_auth_and_file_containment(tmp_path):
     with TestClient(create_app(tmp_path, TOKEN)) as c:
         assert c.get('/api/health').status_code == 200
         assert c.get('/api/state').status_code == 401
+        assert c.get('/api/iphone/usb').status_code == 401
         assert c.post('/api/session', json={'name': 'intruder'}).status_code == 401
         assert c.get('/api/files/..%2F..%2Ftoken', headers=AUTH).status_code in (400, 404)
+
+
+def test_usb_discovery_is_authenticated_and_uses_console_port(tmp_path, monkeypatch):
+    def discover(port):
+        assert port == 8765
+        return {'state': 'disconnected', 'candidates': [], 'message': 'Connect USB'}
+    monkeypatch.setattr('starfield.usb_network.detect_usb_network', discover)
+    with TestClient(create_app(tmp_path, TOKEN), base_url='http://testserver:8765') as c:
+        result = c.get('/api/iphone/usb', headers=AUTH)
+        assert result.status_code == 200
+        assert result.json()['state'] == 'disconnected'
 
 
 def test_ingest_dedup_conflict_and_actual_stack(tmp_path):

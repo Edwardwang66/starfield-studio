@@ -1,6 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber } = require('../starfield/static/app.js');
+const { pairingAddress } = require('../starfield/static/app.js');
+
+test('USB mode never silently substitutes Wi-Fi or the phone gateway', () => {
+  assert.equal(pairingAddress('usb', ['http://192.168.1.2:8765'], '', 'http://localhost:8765'), '');
+  assert.equal(pairingAddress('usb', [], 'http://172.20.10.5:8765', 'http://localhost:8765'), 'http://172.20.10.5:8765');
+  assert.equal(pairingAddress('wifi', ['http://192.168.1.2:8765'], 'http://172.20.10.5:8765', 'http://localhost:8765'), 'http://192.168.1.2:8765');
+});
 
 test('small nonzero noise estimates remain visibly nonzero', () => {
   assert.equal(formatMetricNumber(0.003), '3.00e-3');
