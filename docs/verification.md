@@ -12,7 +12,7 @@ Verified on the Windows development computer on **2026-11-04 PST** (2026-11-05 U
 
 The Python run produced one upstream Starlette/httpx deprecation warning. The Swift check is structural validation only: it does not compile Swift or run the iOS tests.
 
-The [GitHub macOS iOS job](https://github.com/Edwardwang66/starfield-studio/actions/runs/41973100724/job/127065631127) subsequently passed `swift test`, plist checks and unsigned `xcodebuild` through `tools/check-mac.sh`. This verifies compilation on a hosted Mac; Apple signing, installation and hardware capture still require the user's devices.
+The [final GitHub workflow](https://github.com/Edwardwang66/starfield-studio/actions/runs/41973661590), on implementation commit `ab0d982`, **passed all three jobs**: desktop tests on macOS and Linux, plus `swift test`, plist checks and unsigned `xcodebuild` through `tools/check-mac.sh` on macOS. This verifies desktop test execution and compilation on hosted Macs; Apple signing, installation and hardware capture still require the user's devices. The workflow reports upstream Node action-runtime deprecation warnings, not build failures.
 
 A macOS desktop diagnostic run exposed synchronous hostname resolution blocking `/api/state` in `socket.getaddrinfo`. Network discovery now runs independently in a daemon thread, and a regression test verifies that a slow resolver cannot block status responses or service shutdown.
 
