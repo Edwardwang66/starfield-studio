@@ -1,0 +1,43 @@
+{
+  "max_side": 1280,
+  "grid": 16,
+  "rbf_smoothing": 0.05,
+  "images": [
+    {
+      "id": "phone_night",
+      "label": "iPhone / native Night mode",
+      "path": "../data/benchmark-pilot/phone-night.jpg",
+      "group": "phone_night_single",
+      "notes": "手机原生夜景；本轮仅有 960×1280 聊天附件，无 EXIF。用户提供的照片信息截图为 3024×4032、24 mm 等效、f/1.48、ISO 5000、显示时间 3.4 s；截图参数不等于已核验的文件元数据。原图补齐后另建运行。",
+      "rois": [
+        {"label":"Compact group","cx":0.46,"cy":0.27,"width":0.23,"height":0.17},
+        {"label":"Lower star field","cx":0.62,"cy":0.76,"width":0.24,"height":0.18},
+        {"label":"Background structure","cx":0.72,"cy":0.47,"width":0.24,"height":0.18}
+      ]
+    },
+    {
+      "id": "canon_edited",
+      "label": "Canon / Photoshop exposure adjustment",
+      "path": "../data/benchmark-pilot/canon-edited.jpg",
+      "group": "canon_single_exposure",
+      "notes": "用户说明为 Photoshop 提亮后的相机照片。与相机直出同源，不能视为独立观测；调整量和完整编辑链未知。EXIF：24 mm、f/4、10 s、ISO 100。",
+      "rois": [
+        {"label":"Compact group","cx":0.55,"cy":0.41,"width":0.17,"height":0.22},
+        {"label":"Lower star field","cx":0.56,"cy":0.78,"width":0.18,"height":0.22},
+        {"label":"Background structure","cx":0.38,"cy":0.22,"width":0.18,"height":0.22}
+      ]
+    },
+    {
+      "id": "canon_original",
+      "label": "Canon / supplied camera output",
+      "path": "../data/benchmark-pilot/canon-original.jpg",
+      "group": "canon_single_exposure",
+      "notes": "用户说明为相机直出；当前输入为 JPEG，不是 CR3。与提亮图同源。EXIF：24 mm、f/4、10 s、ISO 100。深暗部量化、黑位与压缩限制不能通过背景拟合消除。",
+      "rois": [
+        {"label":"Compact group","cx":0.55,"cy":0.41,"width":0.17,"height":0.22},
+        {"label":"Lower star field","cx":0.56,"cy":0.78,"width":0.18,"height":0.22},
+        {"label":"Background structure","cx":0.38,"cy":0.22,"width":0.18,"height":0.22}
+      ]
+    }
+  ]
+}

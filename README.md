@@ -70,3 +70,6 @@ Python 测试包含配准 / 旋转、边界有效性、合成降噪与微弱星�
 - 队列中少星 / 模糊帧被拒绝：重新检查对焦、曝光、天空遮挡。手动导入仅支持 DNG、CR3、CR2、TIFF、PNG、JPEG。
 
 所有内容在用户设备和指定私有仓库内；没有遥测或公共云图像处理。使用 NumPy、OpenCV、LibRaw/rawpy、FastAPI 等依赖；没有复制 astroalign / HDR+ / ASTERIS 代码，科研比较中的这些项目需另行安装并遵守各自许可证。
+## 背景校正 benchmark
+
+现有照片的离线研究框架已加入：不校正、平面、二次曲面、平滑 RBF，输出对比图、背景图、局部放大、指标 CSV 和可离线查看的 HTML 报告。参见 [运行与实验说明](benchmarks/README.md) 和 [首轮报告](docs/benchmarks/pilot-20261105/index.html)。它独立于实时采集，不修改原始照片。
