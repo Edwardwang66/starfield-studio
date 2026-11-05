@@ -6,11 +6,15 @@ Verified on the Windows development computer on **2026-11-04 PST** (2026-11-05 U
 
 | Check | Result | Scope |
 |---|---|---|
-| `python -m pytest -q` | **33 passed** | Desktop API, durable capture records, adapters, alignment/fusion, worker authentication, restart recovery, deduplication, export and remote client |
+| `python -m pytest -q` | **34 passed** | Desktop API, durable capture records, adapters, alignment/fusion, worker authentication, restart recovery, deduplication, export, remote client and nonblocking network discovery |
 | `node --test tests/test_ui.cjs` | **9 passed** | UI request authentication, binary uploads/downloads, origin restrictions, error handling, frame counts and small-noise formatting |
 | `python ios/StarCapture/tools/check-project.py` | **Passed** | 10 app Swift source files, 37 project objects, Info/privacy plists and shared Xcode scheme references |
 
 The Python run produced one upstream Starlette/httpx deprecation warning. The Swift check is structural validation only: it does not compile Swift or run the iOS tests.
+
+The [GitHub macOS iOS job](https://github.com/Edwardwang66/starfield-studio/actions/runs/41973100724/job/127065631127) subsequently passed `swift test`, plist checks and unsigned `xcodebuild` through `tools/check-mac.sh`. This verifies compilation on a hosted Mac; Apple signing, installation and hardware capture still require the user's devices.
+
+A macOS desktop diagnostic run exposed synchronous hostname resolution blocking `/api/state` in `socket.getaddrinfo`. Network discovery now runs independently in a daemon thread, and a regression test verifies that a slow resolver cannot block status responses or service shutdown.
 
 The processing tests include translated and rotated synthetic stars, decreasing noise, valid overlap normalization, rejection without changing a valid stack, and recovery of a faint star that is not detected in an individual frame. The latter reaches greater than 5σ aperture SNR after 24 aligned frames in the specified synthetic test. This is a regression test, not a measured limiting-magnitude result for the phone.
 
@@ -38,7 +42,7 @@ The disposable run took 2.44 seconds including startup, processing, exports and 
 
 ## Still requiring the actual equipment
 
-- Xcode build, signing, Swift tests and installation on the iPhone.
+- User-Mac signing and installation on the iPhone; the hosted Mac unsigned build and Swift tests passed as noted above.
 - iPhone RAW capability/format, AVFoundation capture and background/interruption behavior.
 - R5 Mark II USB control through the installed gphoto2 version, or EOS Utility folder delivery; actual CR3 decode.
 - MacBook resource use and full-resolution capture cadence with both devices connected.

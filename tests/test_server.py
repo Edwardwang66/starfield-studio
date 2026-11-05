@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import time
+import socket
 
 import numpy as np
 from fastapi.testclient import TestClient
@@ -121,6 +122,17 @@ def test_delayed_upload_to_archived_session_is_recoverable(tmp_path):
         assert c.get('/api/state', headers=AUTH).json()['total_frames'] == 0
         assert c.post('/api/session/open', headers=AUTH, json={'id': sid}).status_code == 200
         assert settled(c)['stacks']['iphone']['count'] == 1
+
+
+def test_state_does_not_wait_for_hostname_resolution(tmp_path, monkeypatch):
+    def slow_resolver(*args, **kwargs):
+        time.sleep(.4)
+        return []
+    monkeypatch.setattr(socket, 'getaddrinfo', slow_resolver)
+    with TestClient(create_app(tmp_path, TOKEN)) as c:
+        start = time.monotonic()
+        assert c.get('/api/state', headers=AUTH).status_code == 200
+        assert time.monotonic() - start < .2
 
 
 def test_failed_manifest_save_does_not_ack_retry_without_processing(tmp_path, monkeypatch):

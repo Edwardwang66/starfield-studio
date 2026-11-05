@@ -3,51 +3,96 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from starfield.devices import CanonCapture, StableFolderWatcher
 
 
 class WatcherTests(unittest.TestCase):
+    def run_scans(self, directory, steps, on_file):
+        """Advance scans and logical time together; OS scheduling cannot age files.
+
+        The real scan/stat implementation and background loop still execute.
+        Only scan-boundary file mutations and the adapter's clock are controlled.
+        The join timeout is a deadlock guard, not a file-settling deadline.
+        """
+        watcher = StableFolderWatcher(stable_seconds=20, poll_seconds=0.001)
+        real_scan = watcher._scan
+        clock = SimpleNamespace(now=0)
+        calls = 0
+
+        def scripted_scan(root):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                # start() takes a baseline on the calling thread.
+                return real_scan(root)
+            index = calls - 2
+            timestamp, mutate = steps[index]
+            clock.now = timestamp
+            if mutate is not None:
+                mutate()
+            if index == len(steps) - 1:
+                # Complete this final observation, then leave the polling loop.
+                watcher._stop.set()
+            return real_scan(root)
+
+        adapter_time = SimpleNamespace(monotonic=lambda: clock.now)
+        with patch.object(watcher, "_scan", side_effect=scripted_scan), patch("starfield.devices.time", adapter_time):
+            try:
+                watcher.start(directory, lambda path: on_file(path, clock.now))
+                watcher._thread.join(timeout=10)
+                self.assertFalse(watcher._thread.is_alive(), "watcher did not finish scripted scans")
+                self.assertIsNone(watcher.status()["error"], watcher.status())
+            finally:
+                watcher.stop()
+        self.assertEqual(calls, len(steps) + 1)
+        return watcher
+
     def test_waits_for_complete_file_and_delivers_only_once(self):
         with tempfile.TemporaryDirectory() as directory:
             received = []
-            watcher = StableFolderWatcher(stable_seconds=0.04, poll_seconds=0.01)
-            watcher.start(directory, received.append)
             path = Path(directory) / "image.CR3"
-            path.write_bytes(b"partial")
-            time.sleep(0.02)
-            path.write_bytes(b"complete file")
-            time.sleep(0.02)
-            self.assertEqual(received, [])
-            time.sleep(0.10)
-            watcher.stop()
-            self.assertEqual(received, [path.resolve()])
+            self.run_scans(directory, [
+                (100, lambda: path.write_bytes(b"partial")),
+                (110, None),
+                # Signature change resets the 20-second settling interval.
+                (119, lambda: path.write_bytes(b"complete file")),
+                (130, None),
+                (141, None),
+                # A much later scan must not redeliver the same signature.
+                (500, None),
+            ], lambda file, timestamp: received.append((file, file.read_bytes(), timestamp)))
+            self.assertEqual(received, [(path.resolve(), b"complete file", 141)])
 
     def test_ignores_existing_and_partial_files_by_default(self):
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / "old.dng").write_bytes(b"old")
             received = []
-            watcher = StableFolderWatcher(stable_seconds=0.02, poll_seconds=0.01)
-            watcher.start(directory, received.append)
-            (Path(directory) / "new.CR3.part").write_bytes(b"upload")
-            time.sleep(0.08)
-            watcher.stop()
+            self.run_scans(directory, [
+                (0, lambda: (Path(directory) / "new.CR3.part").write_bytes(b"upload")),
+                (100, None),
+                (500, None),
+            ], lambda path, _: received.append(path))
             self.assertEqual(received, [])
 
     def test_retries_failed_ingestion_without_losing_file(self):
         with tempfile.TemporaryDirectory() as directory:
             calls = []
-            def accept(path):
-                calls.append(path)
+            def accept(path, timestamp):
+                calls.append((path, timestamp))
                 if len(calls) == 1:
                     raise OSError("temporary downstream failure")
-            watcher = StableFolderWatcher(stable_seconds=0.02, poll_seconds=0.01)
-            watcher.start(directory, accept)
-            (Path(directory) / "new.dng").write_bytes(b"raw")
-            time.sleep(0.12)
-            watcher.stop()
-            self.assertEqual(len(calls), 2)
+            path = Path(directory) / "new.dng"
+            watcher = self.run_scans(directory, [
+                (0, lambda: path.write_bytes(b"raw")),
+                (21, None),
+                (30, None),
+                (42, None),
+                (100, None),
+            ], accept)
+            self.assertEqual(calls, [(path.resolve(), 21), (path.resolve(), 42)])
             self.assertEqual(watcher.status()["frames"], 1)
 
 

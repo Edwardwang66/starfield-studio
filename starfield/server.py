@@ -83,6 +83,7 @@ class Hub:
         self.stacks = {}
         self.logs = []
         self.last_phone = None
+        self.addresses = []
         self.canon, self.watcher = CanonCapture(), StableFolderWatcher()
         self.remote_url = os.getenv('STARFIELD_REMOTE_URL', '').rstrip('/')
         self.remote_token = os.getenv('STARFIELD_REMOTE_TOKEN', '')
@@ -105,6 +106,20 @@ class Hub:
         else:
             self.new_session('First light')
         self.thread = threading.Thread(target=self.process, name='stack-queue', daemon=True)
+        self.discovery = threading.Thread(target=self.discover_addresses, name='lan-discovery', daemon=True)
+
+    def discover_addresses(self):
+        # macOS hostname/mDNS lookup can take tens of seconds without a resolver.
+        # Never perform it in a status request or wait for it during shutdown.
+        while not self.stopping.is_set():
+            try:
+                addresses = sorted({r[4][0] for r in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+                                    if not r[4][0].startswith('127.')})
+                with self.lock:
+                    self.addresses = addresses
+            except OSError:
+                pass
+            self.stopping.wait(60)
 
     def save(self):
         folder = self.root / 'sessions' / self.document['session']['id']
@@ -344,6 +359,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
     @asynccontextmanager
     async def lifespan(app):
         hub.thread.start()
+        hub.discovery.start()
         yield
         await asyncio.to_thread(hub.close)
 
@@ -371,14 +387,8 @@ def create_app(data_dir=None, token=None, max_side=2048):
     @app.get('/api/state')
     def state(request: Request):
         data = hub.state()
-        addresses = []
-        try:
-            addresses = sorted({r[4][0] for r in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-                                if not r[4][0].startswith('127.')})
-        except OSError:
-            pass
         port = request.url.port or 80
-        data['connection_urls'] = [f'http://{address}:{port}' for address in addresses]
+        data['connection_urls'] = [f'http://{address}:{port}' for address in hub.addresses]
         return data
 
     @app.post('/api/session')

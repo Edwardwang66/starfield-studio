@@ -2,7 +2,7 @@
 
 在 Apple Silicon MacBook Pro 上使用的星空采集控制台：Canon EOS R5 Mark II USB 接入、iPhone RAW 无线传输、两路独立实时堆栈，以及可选的家中 RTX 5090 计算连接。
 
-**这是可运行的首版工程系统。Mac / Xcode / iPhone / R5 II 真机联调尚未在当前 Windows 开发环境完成。** 不承诺设备快门硬同步，不将 Canon 图像混入 iPhone 成片，也不宣称已经追平相机。
+**这是可运行的首版工程系统。iPhone 工程已在 GitHub 的 macOS 环境通过 Swift 测试和未签名 Xcode 编译；iPhone / R5 II 真机联调仍需在你的设备上完成。** 不承诺设备快门硬同步，不将 Canon 图像混入 iPhone 成片，也不宣称已经追平相机。
 
 ## Mac 安装（第一次需联网）
 
