@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import threading
+import time
 import uuid
 
 from fastapi import FastAPI, HTTPException, Request
@@ -36,12 +37,24 @@ def now():
 
 
 def atomic_json(path, value):
-    temp = path.with_suffix('.tmp')
-    with temp.open('w', encoding='utf-8') as handle:
-        json.dump(value, handle, ensure_ascii=False, allow_nan=False)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temp, path)
+    temp = path.with_name(path.name + '.' + uuid.uuid4().hex[:8] + '.tmp')
+    try:
+        with temp.open('w', encoding='utf-8') as handle:
+            json.dump(value, handle, ensure_ascii=False, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(4):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                # Windows indexers/backup clients can briefly hold the target.
+                # A persistent error is still raised so upload cannot be ACKed.
+                if attempt == 3:
+                    raise
+                time.sleep(.025 * (attempt + 1))
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def load_token(data_dir):
@@ -97,7 +110,10 @@ class Hub:
         folder = self.root / 'sessions' / self.document['session']['id']
         folder.mkdir(parents=True, exist_ok=True)
         atomic_json(folder / 'session.json', self.document)
-        atomic_json(self.root / 'current.json', {'id': self.document['session']['id']})
+        pointer = self.root / 'current.json'
+        sid = self.document['session']['id']
+        if not pointer.exists() or json.loads(pointer.read_text(encoding='utf-8'))['id'] != sid:
+            atomic_json(pointer, {'id': sid})
 
     def log(self, message, level='info'):
         with self.lock:
@@ -181,11 +197,17 @@ class Hub:
                     'frame_type': frame_type, 'raw_mode': raw_mode,
                     'status': 'calibration' if frame_type == 'dark' else 'queued', 'error': None}
             target['frames'].append(item)
-            if active:
-                self.save()
-            else:
-                atomic_json(archive, target)
-                self.log(f'Saved delayed {device} upload to archived session {session_id}; reopen it to stack.')
+            try:
+                if active:
+                    self.save()
+                else:
+                    atomic_json(archive, target)
+                    self.log(f'Saved delayed {device} upload to archived session {session_id}; reopen it to stack.')
+            except Exception:
+                # A failed manifest save must not make the next retry look
+                # acknowledged. Keep the original on disk for recovery.
+                target['frames'].remove(item)
+                raise
             # Acknowledge only after the durable file and manifest exist.
             if active and frame_type == 'light':
                 self.jobs.put(item)
@@ -234,12 +256,12 @@ class Hub:
                     item = self.jobs.get_nowait()
                     self.busy = True
                     item['status'] = 'processing'
-                    self.save()
             except queue.Empty:
                 self.stopping.wait(.05)
                 continue
             try:
                 with self.lock:
+                    self.save()
                     engine = self.engine(item['device'])
                 result = engine.add_frame(self.root / item['path'])
                 with self.lock:
@@ -263,7 +285,10 @@ class Hub:
             finally:
                 with self.lock:
                     self.busy = False
-                    self.save()
+                    try:
+                        self.save()
+                    except OSError as exc:
+                        self.log(f'Cannot persist processing status; originals retained: {exc}', 'error')
                     self.jobs.task_done()
 
     def state(self):
