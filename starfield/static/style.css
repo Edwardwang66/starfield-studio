@@ -42,3 +42,8 @@ textarea{width:100%;box-sizing:border-box;background:#111823;color:#edf2f7;borde
   .research-panel{padding:16px}
   .research-fields,.research-gallery{grid-template-columns:minmax(0,1fr)}
 }
+/* Reference geometry is separate from either device's reconstruction. */
+.alignment-panel { margin-bottom: 24px; }
+.alignment-confirm { display: flex !important; align-items: center; gap: 10px; }
+.alignment-confirm input { width: auto; flex: 0 0 auto; }
+.alignment-panel .research-gallery img { width: 100%; height: auto; object-fit: contain; }

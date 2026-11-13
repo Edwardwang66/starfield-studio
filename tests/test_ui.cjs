@@ -3,6 +3,17 @@ const assert = require('node:assert/strict');
 const { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber } = require('../starfield/static/app.js');
 const { pairingAddress } = require('../starfield/static/app.js');
 const { createBenchmarkLoader, benchmarkStatus, studyComparisonFields } = require('../starfield/static/app.js');
+const { alignmentContext, sameAlignmentContext } = require('../starfield/static/app.js');
+
+test('alignment is bound to both the visible session and connection epoch', () => {
+  const state = {session: {id:'s1'}, alignment:{session_id:'s1', epoch:'e1'}};
+  const context = alignmentContext(state);
+  assert.deepEqual(context, {session_id:'s1', epoch:'e1'});
+  assert.equal(sameAlignmentContext(context, state), true);
+  assert.equal(sameAlignmentContext(context, {...state, alignment:{session_id:'s1', epoch:'e2'}}), false);
+  assert.equal(sameAlignmentContext(context, {...state, session:{id:'s2'}}), false);
+  assert.throws(() => alignmentContext(null), /Connect/);
+});
 
 test('benchmark requests are explicit and obsolete session results are discarded', async () => {
   let calls = 0, context = 'session-a', complete;

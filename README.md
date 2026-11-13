@@ -1,5 +1,7 @@
 # Starfield Studio
 
+**Common-view setup:** After connecting both devices, take one reference per device and use **Align & crop reference pair**. Includes shared crops, overlay inspection, geometry JSON and reconnection invalidation. Rerun `Setup Mac.command` after updating. See [common-view alignment](docs/COMMON_VIEW_ALIGNMENT.md).
+
 **2026-11-13: English app update.** Mac and iPhone interfaces are now English. The research workspace adds bounded-memory sigma-clipped fusion and a benchmark preparation report with explicit P0–P3 implementation status. See the [English setup and research workflow](docs/ENGLISH_RESEARCH_WORKFLOW.md).
 
 **2026-11-12 更新：** Canon 明确选择 USB 端口并验证控制权；iPhone 增加握手/独立心跳及照片回执校验；新增实验分组和手机经典方法研究工作台。Mac 与 iOS 均需更新，详见 [更新、连接排错与研究工作流](docs/DEVICE_RESEARCH_UPDATE.md)。

@@ -25,6 +25,8 @@ Keep local edits if Git reports a conflict; do not reset or delete the data fold
 
 These changes do not constitute physical-device testing. A successful build is not evidence that a particular cable, USB owner or camera firmware works.
 
+After completing both connection steps, use [Common-view alignment](COMMON_VIEW_ALIGNMENT.md) to capture a fresh reference pair, inspect the shared crop and export the geometry. The reference-pair calibration does not automatically transform later research outputs.
+
 ## Research comparisons
 
 Use a fixed lens, exposure, ISO, focus and RAW mode within a capture sequence. Stop capture and wait for processing to finish, then open **Research · Phone-only restoration**. All inference inputs come from phone originals; Canon pixels and test-derived PSFs never enter this path.

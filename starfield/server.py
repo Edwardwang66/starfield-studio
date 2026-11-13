@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .devices import CanonCapture, StableFolderWatcher, IMAGE_SUFFIXES
 from .processing import LiveStack
+from .alignment_api import AlignmentState, install_alignment_routes
 
 MAX_UPLOAD = 256 * 1024 * 1024
 MAX_FRAMES = 4096
@@ -91,6 +92,7 @@ class Hub:
         self.analysis = {'state': 'idle', 'running': False}
         self.analysis_thread = None
         self.checking_canon = False
+        self.alignment = AlignmentState()
         self.addresses = []
         self.canon, self.watcher = CanonCapture(), StableFolderWatcher()
         self.remote_url = os.getenv('STARFIELD_REMOTE_URL', '').rstrip('/')
@@ -144,7 +146,7 @@ class Hub:
             self.logs = self.logs[-100:]
 
     def idle_required(self):
-        if self.busy or not self.jobs.empty() or self.canon.status()['running'] or self.watcher.status()['running'] or self.analysis['running'] or self.checking_canon:
+        if self.busy or not self.jobs.empty() or self.canon.status()['running'] or self.watcher.status()['running'] or self.analysis['running'] or self.checking_canon or self.alignment.running:
             raise HTTPException(409, 'Stop acquisition and wait for queued frames before changing sessions or resetting.')
 
     def new_session(self, name):
@@ -154,6 +156,7 @@ class Hub:
                              'generation': uuid.uuid4().hex, 'frames': []}
             self.engines, self.stacks = {}, {}
             self.analysis = {'state': 'idle', 'running': False}
+            self.alignment.reset('New session. Connect both devices, then take a fresh reference pair.')
             self.save()
             return self.document['session']
 
@@ -169,6 +172,7 @@ class Hub:
             self.document['generation'] = uuid.uuid4().hex
             self.engines, self.stacks = {}, {}
             self.analysis = {'state': 'idle', 'running': False}
+            self.alignment.reset('Session opened. Take a fresh pair to calibrate the current device setup.')
             for item in self.document['frames']:
                 if item['status'] not in ('excluded', 'calibration'):
                     item.update(status='queued', error=None)
@@ -185,6 +189,7 @@ class Hub:
             self.document['generation'] = uuid.uuid4().hex
             self.engines.pop(device, None)
             self.stacks.pop(device, None)
+            self.alignment.reset('Stack reset. Take a fresh reference pair for the current setup.')
             self.save()
             self.log(f'{device}: started a new stack; original files retained.')
 
@@ -194,8 +199,8 @@ class Hub:
             if self.stopping.is_set():
                 raise HTTPException(503, 'Server is stopping; retry after restart.')
             active = session_id == self.document['session']['id']
-            if active and self.analysis['running']:
-                raise HTTPException(503, 'Research run in progress; retry this frame after it completes.')
+            if active and (self.analysis['running'] or self.alignment.running):
+                raise HTTPException(503, 'Research or alignment run in progress; retry this frame after it completes.')
             target = self.document
             archive = self.root / 'sessions' / session_id / 'session.json'
             if not active:
@@ -334,6 +339,7 @@ class Hub:
                 'devices': {'canon': self.canon.status(), 'watcher': self.watcher.status(),
                             'iphone': phone},
                 'research': self.analysis if self.analysis['running'] else self.document.get('research', self.analysis),
+                'alignment': self.alignment.snapshot(self),
                 'frames': [{k: v for k, v in item.items() if k != 'path'} for item in self.document['frames'][-300:]],
                 'stacks': self.stacks, 'logs': self.logs, 'queue_count': self.jobs.qsize(), 'busy': self.busy,
                 'total_frames': len(self.document['frames']),
@@ -418,6 +424,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
 
     app = FastAPI(title='Starfield Studio', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub = hub
+    install_alignment_routes(app, hub, atomic_json)
     uploads = asyncio.Semaphore(2)
 
     @app.middleware('http')
@@ -459,6 +466,10 @@ def create_app(data_dir=None, token=None, max_side=2048):
             if not (hub.root / 'sessions' / body.session_id / 'session.json').is_file():
                 raise HTTPException(409, 'Unknown session ID. Copy a session ID from this Mac.')
             stamp = now()
+            previous = hub.phone_hello
+            if not previous or previous['session_id'] != body.session_id or time.time()-previous['timestamp'] >= 75:
+                hub.alignment.reset('Phone connection established or changed. Take a fresh reference pair after both devices are connected.')
+            hub.alignment.phone_expired = False
             hub.phone_hello = {'session_id': body.session_id, 'timestamp': time.time(), 'time': stamp}
             return {'ok': True, 'service': 'Starfield Studio', 'session_id': body.session_id,
                     'active_session': hub.document['session']['id'], 'server_time': stamp}
@@ -592,8 +603,8 @@ def create_app(data_dir=None, token=None, max_side=2048):
     def retry(body: DeviceInput):
         device_check(body.device)
         with hub.lock:
-            if hub.analysis['running']:
-                raise HTTPException(409, 'Wait for the research run before retrying live processing.')
+            if hub.analysis['running'] or hub.alignment.running:
+                raise HTTPException(409, 'Wait for research/alignment before retrying live processing.')
             count = 0
             for item in hub.document['frames']:
                 if item['device'] == body.device and item['status'] in ('error', 'rejected'):
@@ -693,9 +704,10 @@ def create_app(data_dir=None, token=None, max_side=2048):
         if port is not None and not re.fullmatch(r'usb:\d+,\d+', port):
             raise HTTPException(422, 'Invalid USB port')
         with hub.lock:
-            if hub.checking_canon or hub.watcher.status()['running'] or hub.analysis['running']:
+            if hub.checking_canon or hub.watcher.status()['running'] or hub.analysis['running'] or hub.alignment.running:
                 raise HTTPException(409, 'Stop folder sync/research and wait for the current Canon probe.')
             hub.checking_canon = True
+            hub.alignment.reset('Canon detection requested. After both devices connect, take a fresh reference pair.')
         try:
             return {'cameras': hub.canon.detect(port), 'status': hub.canon.status()}
         except HTTPException:
@@ -709,8 +721,10 @@ def create_app(data_dir=None, token=None, max_side=2048):
     @app.post('/api/canon/start')
     def canon_start(body: CaptureInput):
         with hub.lock:
-            if hub.checking_canon or hub.watcher.status()['running'] or hub.analysis['running']:
+            if hub.checking_canon or hub.watcher.status()['running'] or hub.analysis['running'] or hub.alignment.running:
                 raise HTTPException(409, 'Stop folder sync/research before direct Canon capture.')
+            if body.port and body.port != hub.canon.status().get('selected_port'):
+                hub.alignment.reset('Canon port changed. Take a fresh reference pair.')
             sid = hub.document['session']['id']
             folder = hub.root / 'sessions' / sid / 'tether'
             try:
@@ -732,7 +746,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
         if not path.is_dir() or path.is_relative_to(hub.root):
             raise HTTPException(422, 'Choose an existing download folder outside the Studio data directory.')
         with hub.lock:
-            if hub.checking_canon or hub.canon.status()['running'] or hub.analysis['running']:
+            if hub.checking_canon or hub.canon.status()['running'] or hub.analysis['running'] or hub.alignment.running:
                 raise HTTPException(409, 'Stop direct Canon capture/research before folder sync.')
             sid = hub.document['session']['id']
             try:

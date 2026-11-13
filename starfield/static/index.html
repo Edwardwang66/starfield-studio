@@ -55,6 +55,21 @@
       <div class="page-heading"><div><div class="eyebrow">OBSERVATION DESK</div><h1>Let faint starlight build.</h1><p>Capture, transfer, and stack—frame by frame.</p></div><button id="demo-button" class="secondary" type="button">Run simulated starfield</button></div>
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
       <div class="metrics-bar"><div><span class="metric-title">Images received</span><strong id="metric-total">0</strong></div><div><span class="metric-title">Pending</span><strong id="metric-pending">0</strong></div><div><span class="metric-title">Failed</span><strong id="metric-failed">0</strong></div><div class="compute-metric"><span class="metric-title">Processing</span><strong id="compute-mode">Waiting to connect</strong><span id="compute-detail">Local workspace</span></div></div>
+      <section class="panel research-panel alignment-panel" aria-labelledby="alignment-title">
+        <div class="panel-heading"><h2 id="alignment-title">Common-view alignment · Connection setup</h2><button id="alignment-reset" class="secondary" type="button">New alignment</button></div>
+        <p class="hint">1. Connect StarCapture and select Detect camera. 2. Keep both devices fixed and take one reference on each. 3. Select the pair below and align. After reconnecting, changing zoom, focus or pointing, start a new alignment. Use Detect camera after every Canon reconnect; idle USB unplugging cannot be monitored reliably.</p>
+        <button id="alignment-canon-shot" class="secondary" type="button">Take one Canon reference</button>
+        <span class="hint">Take the iPhone reference in StarCapture (1 frame); it transfers automatically. Remote phone shutter control is not available.</span>
+        <form id="alignment-form" class="research-fields">
+          <label>Canon reference<select id="alignment-canon" required><option value="">Waiting for a fresh Canon frame</option></select></label>
+          <label>iPhone reference<select id="alignment-iphone" required><option value="">Waiting for a fresh iPhone frame</option></select></label>
+          <label class="wide-field alignment-confirm"><input id="alignment-confirm" type="checkbox" required>Both selected images show the current fixed setup, with overlapping sky. These are not delayed uploads from a previous setup.</label>
+          <button id="alignment-run" class="primary" type="submit" disabled>Align &amp; crop reference pair</button>
+        </form>
+        <p id="alignment-status" role="status" aria-live="polite">Connect to begin a fresh alignment.</p>
+        <div id="alignment-results"></div>
+        <p class="hint">Geometry only: Canon is resampled onto the phone working grid, then both references are cropped to a valid shared rectangle inside the matched-star region. Independent display stretches help inspect alignment; they are not a fair brightness comparison. Originals and reconstruction streams stay separate. This reference transform is not automatically applied to later exposures; sky motion requires fresh registration.</p>
+      </section>
       <section class="preview-grid" aria-label="Separate stack previews by device">
         <article class="preview-card" data-device="canon">
           <div class="card-header"><div><span class="stream-label">CAMERA / 01</span><h2>Canon <span>EOS R5 II</span></h2></div><span class="frame-badge" id="canon-count">0 frames</span></div>

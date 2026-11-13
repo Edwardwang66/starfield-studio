@@ -8,3 +8,4 @@ tifffile==2026.10.15
 rawpy==0.28.0
 httpx==0.28.1
 pytest==9.2.0
+astroalign==2.6.2

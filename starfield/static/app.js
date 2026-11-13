@@ -83,7 +83,17 @@ function studyComparisonFields(values) {
   return result;
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress, createBenchmarkLoader, benchmarkStatus, studyComparisonFields };
+function alignmentContext(state) {
+  if (!state || !state.session || !state.alignment || state.alignment.session_id !== state.session.id) throw new Error('Connect to the active session before aligning.');
+  return {session_id: state.session.id, epoch: state.alignment.epoch};
+}
+
+function sameAlignmentContext(context, state) {
+  try { const current = alignmentContext(state); return current.session_id === context.session_id && current.epoch === context.epoch; }
+  catch (_) { return false; }
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress, createBenchmarkLoader, benchmarkStatus, studyComparisonFields, alignmentContext, sameAlignmentContext };
 
 if (typeof document !== 'undefined') {
   (() => {
@@ -101,6 +111,8 @@ if (typeof document !== 'undefined') {
     let studySession = null, researchKey = '', researchVersion = 0;
     let researchBlobs = [];
     let benchmarkVersion = 0;
+    let alignmentKey = '', alignmentEpoch = '', alignmentVersion = 0, alignmentSending = false;
+    let alignmentBlobs = [];
     const previews = { canon: { key: '', url: null, version: 0 }, iphone: { key: '', url: null, version: 0 } };
     const api = createClient(() => token);
     const loadBenchmark = createBenchmarkLoader(api, () => `${generation}:${benchmarkVersion}:${state && state.session && state.session.id || ''}`, () => state && state.session && state.session.id || '');
@@ -455,6 +467,76 @@ if (typeof document !== 'undefined') {
       if ((result.rejected || []).length) { const note = document.createElement('p'); note.textContent = 'Rejected frames: ' + result.rejected.map(f => `${f.file}: ${f.reason}`).join('; '); target.append(note); }
     }
 
+    async function renderAlignment() {
+      const setup = state && state.alignment;
+      if (!setup) return;
+      const context = alignmentContext(state);
+      const epochKey = `${generation}:${context.session_id}:${context.epoch}`;
+      if (epochKey !== alignmentEpoch) {
+        alignmentEpoch = epochKey;
+        $('alignment-confirm').checked = false;
+        for (const device of ['canon', 'iphone']) $('alignment-' + device).value = '';
+      }
+      for (const device of ['canon', 'iphone']) {
+        const select = $('alignment-' + device), refs = setup.references[device] || [];
+        const signature = refs.map(f => f.id).join('|');
+        if (select.dataset.signature !== signature) {
+          const old = select.value;
+          select.replaceChildren(new Option(`Select a fresh ${device === 'canon' ? 'Canon' : 'iPhone'} frame`, ''));
+          for (const frame of refs.slice().reverse()) select.add(new Option(`${frame.filename} · Received ${time(frame.received_at)}`, frame.id));
+          select.value = refs.some(f => f.id === old) ? old : refs.length ? refs[refs.length - 1].id : '';
+          if (select.value !== old) $('alignment-confirm').checked = false;
+          select.dataset.signature = signature;
+        }
+      }
+      const devices = state.devices || {};
+      const busy = alignmentSending || setup.running || state.busy || state.queue_count > 0 || Boolean((state.research || {}).running) || Boolean((devices.canon || {}).running) || Boolean((devices.watcher || {}).running);
+      $('alignment-run').disabled = busy || !$('alignment-canon').value || !$('alignment-iphone').value || !$('alignment-confirm').checked;
+      $('alignment-reset').disabled = busy;
+      $('alignment-canon-shot').disabled = busy;
+      $('alignment-status').textContent = setup.message + (state.busy || state.queue_count > 0 ? ' Waiting for queued images to finish.' : '');
+      const result = setup.state === 'complete' ? setup.result : null;
+      const key = epochKey + ':' + setup.state + ':' + (result ? result.id : '');
+      if (key === alignmentKey) return;
+      alignmentKey = key;
+      const version = ++alignmentVersion;
+      for (const url of alignmentBlobs) URL.revokeObjectURL(url);
+      alignmentBlobs = [];
+      const target = $('alignment-results'); target.replaceChildren();
+      if (!result) return;
+      const info = document.createElement('p');
+      const crop = result.crop_xywh;
+      info.textContent = `${result.matched_stars} matched stars · Fit RMS ${Number(result.fit_rms_px).toFixed(2)} working px · Crop ${crop[2]} × ${crop[3]} px. ${result.verification_stars ? `Withheld check: ${result.verification_stars} stars, RMS ${Number(result.verification_rms_px).toFixed(2)} px. ` : ''}Inspect stars for doubled edges in the overlay. This does not establish camera parity.`;
+      target.append(info);
+      const refs = document.createElement('p'); refs.className = 'hint';
+      refs.textContent = `Result references: Canon ${result.references.canon.filename}; iPhone ${result.references.iphone.filename}. Calibration ID: ${result.id}.`;
+      target.append(refs);
+      const gallery = document.createElement('div'); gallery.className = 'research-gallery'; target.append(gallery);
+      for (const [index, path] of (result.preview_urls || []).entries()) {
+        const figure = document.createElement('figure'), img = document.createElement('img'), caption = document.createElement('figcaption');
+        img.alt = ['Canon · Shared crop', 'iPhone · Shared crop', '50/50 overlay · Check star alignment'][index];
+        caption.textContent = img.alt; figure.append(img, caption); gallery.append(figure);
+        try {
+          const blob = await api(safeAssetUrl(path, location.origin), {responseType: 'blob'});
+          if (version !== alignmentVersion || !sameAlignmentContext(context, state)) return;
+          const url = URL.createObjectURL(blob); alignmentBlobs.push(url); img.src = url;
+        } catch (error) { if (version === alignmentVersion) caption.textContent += ` · Load failed: ${error.message}`; }
+      }
+      if (version !== alignmentVersion || !sameAlignmentContext(context, state)) return;
+      const downloads = document.createElement('div'); downloads.className = 'research-downloads';
+      for (const path of [...result.preview_urls, ...result.linear_urls, result.summary_url]) {
+        const name = path === result.summary_url ? 'alignment.json' : path.split('/').pop();
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet'; button.textContent = '↓ ' + name;
+        button.addEventListener('click', () => void action(button, async () => {
+          if (!sameAlignmentContext(context, state)) throw new Error('Setup changed. Refresh the alignment panel.');
+          if (path !== result.summary_url) safeAssetUrl(path, location.origin);
+          saveBlob(await api(path, {responseType:'blob'}), name);
+        }));
+        downloads.append(button);
+      }
+      target.append(downloads);
+    }
+
     function render(next) {
       state = next;
       const session = state.session || {};
@@ -486,6 +568,7 @@ if (typeof document !== 'undefined') {
         for (const key of ['phone_capture_seconds', 'canon_capture_seconds', 'comparison_grid_id', 'reference_set_id']) $('study-' + key).value = study[key] ?? '';
       }
       void renderResearch(state.research || {}, session.id);
+      void renderAlignment();
       const watcher = state.devices && state.devices.watcher || {};
       const watchPath = watcher.path || watcher.directory;
       $('watch-status').textContent = watcher.error || (watchPath ? `${statusNames[watcher.state] || watcher.state || 'Folder'} · ${watchPath}` : 'No folder being watched');
@@ -588,6 +671,33 @@ if (typeof document !== 'undefined') {
     $('manifest-button').addEventListener('click', event => void action(event.currentTarget, async () => {
       saveBlob(await api('/api/session/manifest', {responseType: 'blob'}), 'session-manifest.json');
     }));
+    $('alignment-canon-shot').addEventListener('click', event => void action(event.currentTarget,
+      () => api('/api/canon/start', {method:'POST', json:{frames:1, interval_seconds:0, port:$('canon-port').value || null}}),
+      'One Canon reference requested. Take one iPhone frame in StarCapture, then select both references.'));
+    $('alignment-reset').addEventListener('click', event => void action(event.currentTarget,
+      () => api('/api/alignment/reset', {method:'POST', json:alignmentContext(state)}),
+      'New alignment started. Take a fresh reference on each device.'));
+    for (const device of ['canon', 'iphone']) $('alignment-' + device).addEventListener('change', () => {
+      $('alignment-confirm').checked = false; void renderAlignment();
+    });
+    $('alignment-confirm').addEventListener('change', () => void renderAlignment());
+    $('alignment-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      if ($('alignment-run').disabled) return;
+      const context = alignmentContext(state);
+      alignmentSending = true; void renderAlignment();
+      try {
+        const result = await api('/api/alignment/run', {method:'POST', json:{...context,
+          canon_frame_id:$('alignment-canon').value, iphone_frame_id:$('alignment-iphone').value,
+          confirm_current_setup:$('alignment-confirm').checked}});
+        if (sameAlignmentContext(context, state) && result.epoch === context.epoch && result.session_id === context.session_id) {
+          state.alignment = result; void renderAlignment();
+          message('Reference pair aligned and cropped. Inspect the overlay; originals remain unchanged.');
+        }
+        await poll();
+      } catch (error) { handleError(error); await poll(); }
+      finally { alignmentSending = false; void renderAlignment(); }
+    });
     $('benchmark-refresh').addEventListener('click', () => void refreshBenchmark());
     $('benchmark-export').addEventListener('click', () => void refreshBenchmark(true));
     $('study-form').addEventListener('submit', event => {
