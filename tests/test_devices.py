@@ -105,6 +105,8 @@ class FakeProcess:
     def communicate(self, timeout=None):
         if "--auto-detect" in self.args:
             return ("Model                          Port\n----------------------------------------------------------\nCanon EOS R5 Mark II            usb:001,002\n", "")
+        if "--summary" in self.args:
+            return ("Camera summary", "")
         output = self.args[self.args.index("--filename") + 1].replace("%C", "cr3")
         Path(output).write_bytes(b"camera raw")
         return ("Downloaded", "")
@@ -153,6 +155,37 @@ class CanonTests(unittest.TestCase):
         self.assertIn("--capture-image-and-download", args)
         self.assertNotIn("--delete-all-files", args)
         self.assertFalse(kwargs.get("shell", False))
+        self.assertEqual(args[args.index('--port') + 1], 'usb:001,002')
+
+    @patch('starfield.devices.shutil.which', return_value='/opt/homebrew/bin/gphoto2')
+    def test_two_devices_selects_canon_not_phone(self, _which):
+        camera = CanonCapture()
+        commands = []
+        def run(args, timeout):
+            commands.append(args)
+            if '--auto-detect' in args:
+                return 'Apple iPhone usb:001,001\nCanon EOS R5 Mark II usb:001,002\n'
+            return 'Camera summary'
+        with patch.object(camera, '_run', side_effect=run):
+            camera.detect()
+        assert camera.status()['state'] == 'ready'
+        assert camera.status()['selected_port'] == 'usb:001,002'
+        assert commands[-1][commands[-1].index('--port')+1] == 'usb:001,002'
+
+    @patch('starfield.devices.shutil.which', return_value='/opt/homebrew/bin/gphoto2')
+    def test_enumeration_is_not_control_and_multiple_canons_require_selection(self, _which):
+        camera = CanonCapture()
+        with patch.object(camera, '_run', side_effect=['Canon EOS R5 usb:001,002', RuntimeError('Could not claim USB device')]):
+            with self.assertRaisesRegex(RuntimeError, 'USB'):
+                camera.detect()
+        assert camera.status()['state'] == 'error'
+        assert len(camera.status()['devices']) == 1
+        with patch.object(camera, '_run', return_value='Canon A usb:001,002\nCanon B usb:001,003') as run:
+            camera.detect()
+            assert camera.status()['state'] == 'selection_required'
+            assert run.call_count == 1
+            with self.assertRaisesRegex(RuntimeError, 'Select'):
+                camera.detect('usb:001,999')
 
     @patch("starfield.devices.shutil.which", return_value=None)
     def test_missing_driver_reports_actionable_error(self, _which):

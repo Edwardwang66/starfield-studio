@@ -14,6 +14,96 @@ TOKEN = 'test-token-long-enough-for-local-tests'
 AUTH = {'Authorization': f'Bearer {TOKEN}'}
 
 
+def test_phone_handshake_requires_auth_known_session_and_expires(tmp_path):
+    app = create_app(tmp_path, TOKEN)
+    with TestClient(app) as c:
+        sid = c.get('/api/state', headers=AUTH).json()['session']['id']
+        assert c.post('/api/iphone/hello', json={'session_id': sid}).status_code == 401
+        assert c.post('/api/iphone/hello', headers=AUTH, json={'session_id': 'wrong'}).status_code == 409
+        assert c.post('/api/iphone/hello', headers=AUTH, json={'session_id': sid}).json()['ok']
+        assert c.get('/api/state', headers=AUTH).json()['devices']['iphone']['state'] == 'online'
+        app.state.hub.phone_hello['timestamp'] -= 80
+        assert c.get('/api/state', headers=AUTH).json()['devices']['iphone']['state'] == 'stale'
+        c.post('/api/session', headers=AUTH, json={'name': 'next'})
+        reply = c.post('/api/iphone/hello', headers=AUTH, json={'session_id': sid}).json()
+        assert reply['active_session'] != sid
+        assert c.get('/api/state', headers=AUTH).json()['devices']['iphone']['state'] == 'stale'
+
+
+def test_study_group_cannot_cross_splits_and_manifest_is_private(tmp_path):
+    with TestClient(create_app(tmp_path, TOKEN)) as c:
+        assert c.get('/api/session/manifest').status_code == 401
+        study = {'group_id': 'field-night', 'split': 'train', 'artifact': 'defocus', 'focus': 'mild', 'canon_role': 'training_target'}
+        assert c.put('/api/study', headers=AUTH, json=study).status_code == 200
+        c.post('/api/session', headers=AUTH, json={'name': 'test'})
+        assert c.put('/api/study', headers=AUTH, json={**study, 'split': 'test', 'canon_role': 'evaluation_reference'}).status_code == 409
+        assert c.put('/api/study', headers=AUTH, json={**study, 'split': 'test'}).status_code == 422
+        assert c.put('/api/study', headers=AUTH, json=study).status_code == 200
+        assert c.get('/api/session/manifest', headers=AUTH).json()['session']['study']['group_id'] == 'field-night'
+
+
+def test_research_uses_phone_only_and_provides_downloadable_result(tmp_path):
+    with TestClient(create_app(tmp_path, TOKEN)) as c:
+        assert c.post('/api/research/run', headers=AUTH, json={}).status_code == 422
+        upload(c, frame(), device='canon')
+        settled(c)
+        assert c.post('/api/research/run', headers=AUTH, json={}).status_code == 422
+        receipt = upload(c, frame()).json()
+        assert receipt['device'] == 'iphone' and receipt['session_id']
+        settled(c)
+        assert c.post('/api/research/run', headers=AUTH, json={'max_side': 128, 'iterations': 2}).status_code == 200
+        for _ in range(200):
+            research = c.get('/api/state', headers=AUTH).json()['research']
+            if not research['running']:
+                break
+            time.sleep(.025)
+        assert research['state'] == 'complete', research
+        assert research['result']['frames_used'] == 1
+        for url in research['result']['preview_urls']:
+            assert c.get(url, headers=AUTH).status_code == 200
+        url = research['result']['summary_url']
+        assert c.get(url).status_code == 401
+        assert c.get(url, headers=AUTH).json()['input_sha256'] == [receipt['sha256']]
+        c.post('/api/session', headers=AUTH, json={'name': 'fresh'})
+        assert c.get('/api/state', headers=AUTH).json()['research']['state'] == 'idle'
+
+
+def test_capture_metadata_survives_receipt_and_rejects_bad_header(tmp_path):
+    import base64
+    metadata = {'phone_capture_id': 'night-focus-normal', 'device_iso_at_request': 800,
+                'device_exposure_seconds_at_request': 1.0, 'lens_position_at_request': .97}
+    header = base64.b64encode(json.dumps(metadata).encode()).decode()
+    with TestClient(create_app(tmp_path, TOKEN)) as c:
+        receipt = upload(c, frame(), **{'X-Capture-Metadata': header})
+        assert receipt.status_code == 201
+        assert receipt.json()['capture_metadata'] == metadata
+        settled(c)
+        assert c.get('/api/session/manifest', headers=AUTH).json()['frames'][0]['capture_metadata'] == metadata
+        assert upload(c, frame(), **{'X-Capture-Metadata': 'not-base64'}).status_code == 422
+        assert upload(c, frame(), device='canon', **{'X-Capture-Metadata': header}).status_code == 422
+
+
+def test_direct_capture_and_folder_watch_are_mutually_exclusive(tmp_path, monkeypatch):
+    app = create_app(tmp_path/'data', TOKEN)
+    folder = tmp_path/'eos'; folder.mkdir()
+    with TestClient(app) as c:
+        hub = app.state.hub
+        monkeypatch.setattr(hub.canon, 'status', lambda: {'running': True})
+        assert c.post('/api/watch/start', headers=AUTH, json={'path': str(folder), 'device': 'canon'}).status_code == 409
+        monkeypatch.setattr(hub.canon, 'status', lambda: {'running': False})
+        monkeypatch.setattr(hub.watcher, 'status', lambda: {'running': True})
+        assert c.post('/api/canon/start', headers=AUTH, json={}).status_code == 409
+        assert c.get('/api/canon/detect', headers=AUTH).status_code == 409
+
+
+def test_diagnostics_requires_auth_and_omits_token(tmp_path, monkeypatch):
+    monkeypatch.setattr('starfield.diagnostics.connection_diagnostics', lambda: {'platform': 'Darwin', 'driver': {}, 'usb_devices': []})
+    with TestClient(create_app(tmp_path, TOKEN)) as c:
+        assert c.get('/api/diagnostics').status_code == 401
+        result = c.get('/api/diagnostics', headers=AUTH)
+        assert result.status_code == 200 and TOKEN not in result.text
+
+
 def frame():
     rng = np.random.default_rng(42)
     a = np.clip(rng.normal(20, 2, (128, 128, 3)), 0, 255).astype('uint8')

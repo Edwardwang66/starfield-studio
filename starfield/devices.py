@@ -7,6 +7,9 @@ remain unchanged for a settling interval. The caller owns hashing and storage.
 from __future__ import annotations
 
 import math
+import os
+import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -41,7 +44,7 @@ class _Adapter:
             thread.join(timeout=3)
         # Do not claim stopped while an ingestion callback is still running.
         if not thread or not thread.is_alive():
-            self._update(running=False, state="stopped")
+            self._update(running=False, state="stopped", message=None)
 
     def _prepare(self, directory, callback):
         if not callable(callback):
@@ -137,7 +140,8 @@ class CanonCapture(_Adapter):
 
     frames=0 runs until stopped. interval_seconds is the gap AFTER download.
     Each gphoto2 process has a bounded timeout; no shell or destructive camera
-    commands are used. Source images remain on the camera card (--keep).
+    commands are used. --keep requests no camera-side deletion; whether a shot
+    is written to a card depends on the camera's capture-target setting.
     """
     def __init__(self, timeout_seconds=180):
         super().__init__()
@@ -149,18 +153,25 @@ class CanonCapture(_Adapter):
     @staticmethod
     def _executable():
         executable = shutil.which("gphoto2")
+        if not executable and platform.system() == 'Darwin':
+            executable = next((p for p in ('/opt/homebrew/bin/gphoto2', '/usr/local/bin/gphoto2')
+                               if Path(p).is_file() and os.access(p, os.X_OK)), None)
         if not executable:
             raise RuntimeError("gphoto2 is not installed. On Mac run brew install gphoto2, or use the EOS Utility watched folder.")
         return executable
 
     def _run(self, args, timeout):
-        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, shell=False)
+        process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   shell=False, env={**os.environ, 'LC_ALL': 'C'}, encoding='utf-8', errors='replace')
         with self._lock:
             self._process = process
         try:
             output, error = process.communicate(timeout=timeout)
             if process.returncode:
-                raise RuntimeError((error or output or "gphoto2 failed").strip()[-1500:])
+                detail = (error or output or "gphoto2 failed").strip()[-1500:]
+                if any(term in detail.lower() for term in ('claim', 'busy', 'lock', '-53')):
+                    detail += '\nUSB 控制权被占用：退出 EOS Utility、图像捕捉和其他联机软件，再拔插 Canon 数据线重试。若使用 EOS Utility，请改用文件夹同步，停止直接采集。'
+                raise RuntimeError(detail)
             return output
         except subprocess.TimeoutExpired:
             process.kill()
@@ -171,22 +182,50 @@ class CanonCapture(_Adapter):
                 if self._process is process:
                     self._process = None
 
-    def detect(self) -> list[str]:
+    def _discover(self, executable):
+        output = self._run([executable, '--auto-detect'], 15)
+        devices = []
+        for line in output.splitlines():
+            match = re.fullmatch(r'\s*(.+?)\s+(usb:\d+,\d+)\s*', line)
+            if match:
+                model, port = match.groups()
+                devices.append({'model': model, 'port': port, 'canon': 'canon' in model.lower(), 'label': line.strip()})
+        self._update(devices=devices, selected_port=None)
+        return devices
+
+    @staticmethod
+    def _select(devices, port=None):
+        candidates = [d for d in devices if d['canon'] and (not port or d['port'] == port)]
+        if len(candidates) != 1:
+            raise RuntimeError('Select one detected Canon USB port. 未找到唯一 Canon：检查数据线、电源、USB 模式 Photo Import/Remote Control；若系统可见但驱动未识别，更新 gphoto2/libgphoto2 或使用 EOS Utility 文件夹同步。')
+        return candidates[0]
+
+    def _probe(self, executable, device):
+        self._run([executable, '--port', device['port'], '--camera', device['model'], '--summary'], 20)
+        self._update(selected_port=device['port'], model=device['model'], state='ready',
+                     checked_at=time.time(), message='Canon 控制连接已验证；实际拍摄仍需试传。')
+
+    def detect(self, port=None) -> list[str]:
         with self._lock:
             if self._state["running"]:
                 raise RuntimeError("Stop capture before detecting devices.")
             self._update(running=True, state="detecting", error=None)
         try:
-            output = self._run([self._executable(), "--auto-detect"], 15)
-            self._update(state="idle")
-            return [line.strip() for line in output.splitlines() if "usb:" in line]
+            executable = self._executable()
+            devices = self._discover(executable)
+            canons = [d for d in devices if d['canon']]
+            if len(canons) > 1 and not port:
+                self._update(state='selection_required', message='检测到多个 Canon，请选择端口后重新验证。')
+            else:
+                self._probe(executable, self._select(devices, port))
+            return [d['label'] for d in devices]
         except Exception as error:
             self._update(state="error", error=str(error))
             raise
         finally:
             self._update(running=False)
 
-    def start(self, output_dir, on_file: FileCallback, interval_seconds=1.0, frames=0):
+    def start(self, output_dir, on_file: FileCallback, interval_seconds=1.0, frames=0, port=None):
         if not isinstance(frames, int) or isinstance(frames, bool) or frames < 0:
             raise ValueError("frames must be a nonnegative integer")
         if not math.isfinite(interval_seconds) or interval_seconds < 0:
@@ -198,11 +237,15 @@ class CanonCapture(_Adapter):
         def work():
             count = 0
             try:
+                device = self._select(self._discover(executable), port)
+                self._probe(executable, device)
+                self._update(state='capturing', message='Canon 采集中')
                 while not self._stop.is_set() and (frames == 0 or count < frames):
                     # %C preserves camera-provided extension; %n disambiguates RAW+JPEG.
                     prefix = f"canon_{uuid.uuid4().hex}"
                     target = directory / f"{prefix}_%n.%C"
-                    self._run([executable, "--capture-image-and-download", "--keep", "--filename", str(target)], self.timeout_seconds)
+                    self._run([executable, '--port', device['port'], '--camera', device['model'],
+                               "--capture-image-and-download", "--keep", "--filename", str(target)], self.timeout_seconds)
                     downloaded = sorted(p for p in directory.glob(prefix + "_*") if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file() and p.stat().st_size)
                     if not downloaded:
                         raise RuntimeError("Camera reported success but no supported file was downloaded.")
@@ -212,7 +255,7 @@ class CanonCapture(_Adapter):
                     count += 1
                     if frames == 0 or count < frames:
                         self._stop.wait(interval_seconds)
-                self._update(state="stopped" if self._stop.is_set() else "complete")
+                self._update(state="stopped" if self._stop.is_set() else "complete", message=None)
             except Exception as error:
                 if self._stop.is_set():
                     self._update(state="stopped")

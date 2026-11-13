@@ -3,6 +3,16 @@ const assert = require('node:assert/strict');
 const { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber } = require('../starfield/static/app.js');
 const { pairingAddress } = require('../starfield/static/app.js');
 
+test('every literal control reference exists exactly once in the delivered HTML', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '../starfield/static/index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(__dirname, '../starfield/static/app.js'), 'utf8');
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(ids.length, new Set(ids).size, 'duplicate DOM ID');
+  for (const match of js.matchAll(/\$\('([^']+)'\)/g)) assert.ok(ids.includes(match[1]), `missing control: ${match[1]}`);
+});
+
 test('USB mode never silently substitutes Wi-Fi or the phone gateway', () => {
   assert.equal(pairingAddress('usb', ['http://192.168.1.2:8765'], '', 'http://localhost:8765'), '');
   assert.equal(pairingAddress('usb', [], 'http://172.20.10.5:8765', 'http://localhost:8765'), 'http://172.20.10.5:8765');

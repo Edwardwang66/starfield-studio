@@ -17,6 +17,7 @@ struct MacSyncView: View {
                 Text("待传 \(sync.pendingCount)").monospacedDigit().font(.caption)
             }
             Text(sync.status).font(.caption).foregroundStyle(.secondary)
+            Text(sync.connectionStatus).font(.caption)
             DisclosureGroup("连接设置", isExpanded: $expanded) {
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("连接方式", selection: $connectionHint) {
@@ -37,6 +38,8 @@ struct MacSyncView: View {
                         sync.configure(host: host, token: token, session: session, enabled: true)
                         token = ""
                     }.buttonStyle(.borderedProminent)
+                    Button("测试已保存的连接") { sync.testConnection() }
+                        .buttonStyle(.bordered).disabled(!sync.enabled)
                     Text("先在 Mac 创建会话，再填写所选连接的 Mac 地址、密钥和会话 ID。每张 DNG 保存后自动发送；断线重试，原文件始终留在手机。连接方式选项用于设置引导，实际传输路径取决于填写的地址和系统路由。")
                         .font(.caption).foregroundStyle(.secondary)
                     Text("此连接同步文件，不是硬件同步快门。配对密钥保存在系统钥匙串。更换会话后，已排队照片仍发送到原会话。")

@@ -1,5 +1,36 @@
 import Foundation
 
+enum SyncReceipt {
+    /// Content deduplication may return an existing frame ID; the hash, device
+    /// and destination must still match before a durable queue entry is removed.
+    static func matches(_ data: Data?, digest: String, sessionID: String) -> Bool {
+        guard let data,
+              let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return value["sha256"] as? String == digest && value["session_id"] as? String == sessionID
+            && value["device"] as? String == "iphone"
+    }
+}
+
+struct SyncHello: Decodable {
+    let ok: Bool
+    let service: String
+    let session_id: String
+    let active_session: String
+}
+
+enum SyncCaptureMetadata {
+    static func encode(_ record: [String: Any], captureID: String) -> String? {
+        let keys = ["request_utc", "callback_utc", "requested_exposure_seconds", "requested_iso",
+                    "device_exposure_seconds_at_request", "device_iso_at_request", "lens_position_at_request",
+                    "lens_aperture_at_request", "raw_width", "raw_height"]
+        var values = record.filter { keys.contains($0.key) }
+        values["phone_capture_id"] = captureID
+        guard JSONSerialization.isValidJSONObject(values),
+              let data = try? JSONSerialization.data(withJSONObject: values), data.count <= 4096 else { return nil }
+        return data.base64EncodedString()
+    }
+}
+
 struct UploadRecord: Codable {
     var id = UUID().uuidString.lowercased()
     let relativePath: String
@@ -8,6 +39,7 @@ struct UploadRecord: Codable {
     let capturedAt: String
     var frameType: String? = nil
     var rawMode: String? = nil
+    var captureMetadata: String? = nil
     var key: String { endpoint + "|" + sessionID + "|" + relativePath }
 }
 
@@ -24,7 +56,7 @@ struct UploadQueueState: Codable {
         result.pending = pending.map { record in
             UploadRecord(id: record.id, relativePath: record.relativePath,
                          endpoint: endpoint, sessionID: sessionID, capturedAt: record.capturedAt,
-                         frameType: record.frameType, rawMode: record.rawMode)
+                         frameType: record.frameType, rawMode: record.rawMode, captureMetadata: record.captureMetadata)
         }
         return result
     }

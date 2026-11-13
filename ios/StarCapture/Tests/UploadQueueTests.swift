@@ -3,6 +3,23 @@ import Foundation
 @testable import StarCaptureCore
 
 final class UploadQueueTests: XCTestCase {
+    func testCaptureMetadataIsBoundedAndSurvivesRetarget() throws {
+        let encoded = SyncCaptureMetadata.encode(["device_iso_at_request": 800, "metadata": ["private": "ignored"]], captureID: "focus-run")!
+        let values = try JSONSerialization.jsonObject(with: Data(base64Encoded: encoded)!) as! [String: Any]
+        XCTAssertEqual(values["device_iso_at_request"] as? Int, 800)
+        XCTAssertNil(values["metadata"])
+        let frame = UploadRecord(relativePath: "a.dng", endpoint: "http://mac.local", sessionID: "a", capturedAt: "now", captureMetadata: encoded)
+        let moved = try UploadQueueState(pending: [frame]).retargetedPending(endpoint: "http://mac.local", sessionID: "b")
+        XCTAssertEqual(moved.pending.first?.captureMetadata, encoded)
+    }
+    func testReceiptRequiresMatchingContentAndDestination() throws {
+        let good = try JSONSerialization.data(withJSONObject: ["sha256": "abc", "session_id": "one", "device": "iphone"])
+        XCTAssertTrue(SyncReceipt.matches(good, digest: "abc", sessionID: "one"))
+        XCTAssertFalse(SyncReceipt.matches(good, digest: "wrong", sessionID: "one"))
+        XCTAssertFalse(SyncReceipt.matches(good, digest: "abc", sessionID: "two"))
+        XCTAssertFalse(SyncReceipt.matches(Data("{}".utf8), digest: "abc", sessionID: "one"))
+        XCTAssertFalse(SyncReceipt.matches(nil, digest: "abc", sessionID: "one"))
+    }
     func testQueueSurvivesReloadAndRetainsDestination() throws {
         let record = UploadRecord(relativePath: "Captures/sky/frame_0001.dng", endpoint: "http://192.168.1.2:8765", sessionID: "session-a", capturedAt: "2026-11-05T04:00:00Z")
         let state = UploadQueueState(pending: [record], completed: ["previous"])

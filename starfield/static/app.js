@@ -72,6 +72,8 @@ if (typeof document !== 'undefined') {
     let generation = 0;
     let droppedFiles = null;
     let sessionsLoadedFor = null;
+    let studySession = null, researchKey = '', researchVersion = 0;
+    let researchBlobs = [];
     const previews = { canon: { key: '', url: null, version: 0 }, iphone: { key: '', url: null, version: 0 } };
     const api = createClient(() => token);
 
@@ -132,7 +134,8 @@ if (typeof document !== 'undefined') {
       const data = state.devices && state.devices[device] || {};
       const label = data.error || data.message || statusNames[data.state] || data.state || fallback;
       $(device + '-status').textContent = label + (device === 'iphone' && data.last_seen ? ` · 最近传输 ${time(data.last_seen)}` : '');
-      $(device + '-dot').className = `dot ${data.error || data.state === 'error' ? 'error' : ['connected', 'capturing', 'running', 'receiving', 'received', 'online'].includes(data.state) ? 'connected' : ''}`;
+      const verified = device === 'iphone' ? data.state === 'online' : ['ready', 'connected', 'capturing', 'running'].includes(data.state);
+      $(device + '-dot').className = `dot ${data.error || data.state === 'error' ? 'error' : verified ? 'connected' : ''}`;
     }
 
     function displayMetrics(metrics) {
@@ -271,6 +274,74 @@ if (typeof document !== 'undefined') {
       }
     }
 
+    function saveBlob(blob, name) {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url; link.download = name;
+      document.body.append(link); link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    }
+
+    async function renderResearch(run, sessionId) {
+      $('research-run').disabled = Boolean(run.running);
+      const key = `${sessionId}:${run.id || ''}:${run.state}`;
+      if (key === researchKey) return;
+      researchKey = key;
+      const version = ++researchVersion;
+      for (const url of researchBlobs) URL.revokeObjectURL(url);
+      researchBlobs = [];
+      const target = $('research-results'); target.replaceChildren();
+      const suffix = 'CNN / U-Net / GraXpert 尚未接入；无参考目录，暂不报告召回率或相机追平结论。';
+      $('research-status').textContent = run.error || (run.running ? '正在从手机原始帧生成共同堆栈与经典方法对比…' : suffix);
+      const result = run.result;
+      if (!result) return;
+      $('research-status').textContent = `使用 ${result.frames_used} 帧，拒绝 ${(result.rejected || []).length} 帧，用时 ${Number(result.elapsed_seconds).toFixed(1)} 秒。${suffix}`;
+      const table = document.createElement('table');
+      const header = document.createElement('tr');
+      for (const label of ['背景模型', '留出背景 RMSE ↓', '高频 MAD（非恢复分数）', '候选星对比度变化中位数 %']) { const th = document.createElement('th'); th.textContent = label; header.append(th); }
+      table.append(header);
+      for (const row of result.background_metrics || []) {
+        const tr = document.createElement('tr');
+        for (const value of [row.method, row.heldout_rmse, row.highpass_mad, row.candidate_contrast_median_change_pct]) {
+          const td = document.createElement('td'); td.textContent = typeof value === 'number' ? formatMetricNumber(value) : value ?? '不可用'; tr.append(td);
+        }
+        table.append(tr);
+      }
+      const wrapper = document.createElement('div'); wrapper.className = 'table-wrap'; wrapper.append(table); target.append(wrapper);
+      const gallery = document.createElement('div'); gallery.className = 'research-gallery'; target.append(gallery);
+      const labels = {'none-no-deblur.png': '常量天空扣除 · 不去模糊', 'plane-no-deblur.png': '平面天空 · 不去模糊', 'quadratic-no-deblur.png': '二次多项式天空 · 不去模糊', 'rbf-no-deblur.png': '平滑 RBF 天空 · 不去模糊', 'quadratic-rl-h0.png': '二次天空 + 背景感知 RL + h₀'};
+      for (const path of result.preview_urls || []) {
+        const figure = document.createElement('figure'), img = document.createElement('img'), caption = document.createElement('figcaption');
+        const name = path.split('/').pop(); img.alt = labels[name] || name; caption.textContent = img.alt;
+        figure.append(img, caption); gallery.append(figure);
+        try {
+          const blob = await api(safeAssetUrl(path, location.origin), {responseType: 'blob'});
+          if (version !== researchVersion) return;
+          const url = URL.createObjectURL(blob); researchBlobs.push(url); img.src = url;
+        } catch (error) { if (version === researchVersion) caption.textContent += ` · 加载失败：${error.message}`; }
+      }
+      if (version !== researchVersion) return;
+      const downloads = document.createElement('div'); downloads.className = 'research-downloads';
+      for (const path of [...(result.linear_urls || []), result.summary_url].filter(Boolean)) {
+        const name = path === result.summary_url ? 'research-run.json' : path.split('/').pop();
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'quiet'; button.textContent = '↓ ' + name;
+        button.addEventListener('click', () => void action(button, async () => {
+          if (!path.startsWith('/api/research/result/')) safeAssetUrl(path, location.origin);
+          saveBlob(await api(path, {responseType: 'blob'}), name);
+        }));
+        downloads.append(button);
+      }
+      target.append(downloads);
+      if (result.rl_contrast_diagnostic) {
+        const metrics = result.rl_contrast_diagnostic, note = document.createElement('p');
+        const number = value => typeof value === 'number' ? formatMetricNumber(value) + '%' : '不可用';
+        note.className = 'hint';
+        note.textContent = `RL 候选星局部孔径对比度变化：中位数 ${number(metrics.median_change_pct)}，绝对变化 P95 ${number(metrics.abs_p95_change_pct)}。这不是恢复率或已标定通量，h₀ 卷积也会影响孔径内能量。`;
+        target.append(note);
+      }
+      if ((result.rejected || []).length) { const note = document.createElement('p'); note.textContent = '拒绝记录：' + result.rejected.map(f => `${f.file}: ${f.reason}`).join('；'); target.append(note); }
+    }
+
     function render(next) {
       state = next;
       const session = state.session || {};
@@ -279,6 +350,27 @@ if (typeof document !== 'undefined') {
       if (session.id && sessionsLoadedFor !== session.id) void loadSessions(session.id);
       renderDevice('canon', '等待检测 USB 相机');
       renderDevice('iphone', '等待手机传入第一张图像');
+      const canon = state.devices && state.devices.canon || {};
+      const ports = (canon.devices || []).filter(device => device.canon);
+      const oldPort = $('canon-port').value;
+      const signature = ports.map(device => device.port + device.model).join('|');
+      if ($('canon-port').dataset.signature !== signature) {
+        $('canon-port').dataset.signature = signature;
+        $('canon-port').replaceChildren(new Option('自动选择唯一 Canon', ''));
+        for (const device of ports) $('canon-port').add(new Option(`${device.model} · ${device.port}`, device.port));
+        $('canon-port').value = ports.some(d => d.port === oldPort) ? oldPort : canon.selected_port || '';
+      }
+      if (studySession !== session.id) {
+        studySession = session.id;
+        const study = session.study || {};
+        $('study-group').value = study.group_id || '';
+        for (const key of ['split', 'artifact', 'focus', 'phone_role', 'canon_role']) {
+          const control = $('study-' + key);
+          control.value = study[key] || control.options[0].value;
+        }
+        $('study-notes').value = study.notes || '';
+      }
+      void renderResearch(state.research || {}, session.id);
       const watcher = state.devices && state.devices.watcher || {};
       const watchPath = watcher.path || watcher.directory;
       $('watch-status').textContent = watcher.error || (watchPath ? `${statusNames[watcher.state] || watcher.state || '目录'} · ${watchPath}` : '尚未监听文件夹');
@@ -359,16 +451,41 @@ if (typeof document !== 'undefined') {
     });
     $('detect-button').addEventListener('click', event => {
       void action(event.currentTarget, async () => {
-        const result = await api('/api/canon/detect');
+        const port = $('canon-port').value;
+        const result = await api('/api/canon/detect' + (port ? '?' + new URLSearchParams({port}) : ''));
         const cameras = Array.isArray(result.cameras) ? result.cameras : [];
-        message(cameras.length ? `检测到：${cameras.map(camera => typeof camera === 'string' ? camera : camera.model || camera.name || 'USB 相机').join('、')}` : '未检测到相机。请检查 USB 数据线、相机电源，并关闭 EOS Utility。');
+        message(result.status && result.status.message || `检测到 ${cameras.length} 个 USB 设备。请查看 Canon 控制状态。`);
       });
     });
     $('canon-form').addEventListener('submit', event => {
       event.preventDefault();
-      void action($('capture-button'), () => api('/api/canon/start', { method: 'POST', json: { frames: Number($('canon-frames').value), interval_seconds: Number($('canon-interval').value) } }), '已请求开始相机采集，实际状态见设备和会话记录。');
+      void action($('capture-button'), () => api('/api/canon/start', { method: 'POST', json: { frames: Number($('canon-frames').value), interval_seconds: Number($('canon-interval').value), port: $('canon-port').value || null } }), '已请求开始相机采集，实际状态见设备和会话记录。');
     });
     $('stop-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/canon/stop', { method: 'POST', json: {} }), '已请求停止相机采集。'));
+    $('diagnostic-button').addEventListener('click', event => void action(event.currentTarget, async () => {
+      $('diagnostic-result').hidden = false;
+      $('diagnostic-result').textContent = '正在检查驱动和 Mac USB 枚举，最多约 20 秒…';
+      const report = await api('/api/diagnostics');
+      const text = JSON.stringify(report, null, 2);
+      $('diagnostic-result').textContent = text;
+      saveBlob(new Blob([text], {type: 'application/json'}), 'starfield-connection-diagnostics.json');
+    }));
+    $('manifest-button').addEventListener('click', event => void action(event.currentTarget, async () => {
+      saveBlob(await api('/api/session/manifest', {responseType: 'blob'}), 'session-manifest.json');
+    }));
+    $('study-form').addEventListener('submit', event => {
+      event.preventDefault();
+      const json = {group_id: $('study-group').value.trim(), notes: $('study-notes').value.trim()};
+      for (const key of ['split', 'artifact', 'focus', 'phone_role', 'canon_role']) json[key] = $('study-' + key).value;
+      void action(event.currentTarget.querySelector('button'), () => api('/api/study', {method: 'PUT', json}), '实验标签已保存。');
+    });
+    $('research-form').addEventListener('submit', event => {
+      event.preventDefault();
+      void action($('research-run'), () => api('/api/research/run', {method: 'POST', json: {
+        max_side: Number($('research-side').value), iterations: Number($('research-iterations').value),
+        psf_sigma: Number($('research-psf').value), h0_sigma: Number($('research-h0').value)
+      }}), '研究任务已提交。结束后显示共同拉伸对比图和导出文件。');
+    });
     $('watch-form').addEventListener('submit', event => {
       event.preventDefault();
       void action(event.currentTarget.querySelector('button'), () => api('/api/watch/start', { method: 'POST', json: { path: $('watch-path').value.trim(), device: $('watch-device').value } }), '已请求开始文件夹同步。');

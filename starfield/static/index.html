@@ -28,11 +28,14 @@
         <div class="source-head"><span class="source-icon">▣</span><div><h3>Canon EOS R5 II</h3><span class="source-sub">USB 联机采集</span></div><span class="dot" id="canon-dot"></span></div>
         <p class="device-message" id="canon-status">等待检测 USB 相机</p>
         <button id="detect-button" class="secondary full" type="button">检测相机</button>
+        <label for="canon-port">Canon USB 端口</label><select id="canon-port"><option value="">自动选择唯一 Canon</option></select>
         <form id="canon-form">
           <div class="field-pair"><label>帧数<input id="canon-frames" type="number" min="1" max="4096" value="32" required></label><label>帧间等待 / 秒<input id="canon-interval" type="number" min="0" max="3600" step="0.1" value="1" required></label></div>
           <div class="button-pair"><button class="primary" type="submit" id="capture-button">开始采集</button><button id="stop-button" class="secondary" type="button">停止</button></div>
         </form>
-        <p class="hint">曝光、ISO、对焦在相机设置。请先关闭占用 USB 的 EOS Utility。</p>
+        <p class="hint">相机 USB 模式：Photo Import/Remote Control。曝光、ISO、对焦在相机设置。直接采集时退出 EOS Utility／图像捕捉；每次开始前重新验证端口。</p>
+        <button id="diagnostic-button" class="quiet full" type="button">检查 USB 与驱动并导出诊断</button>
+        <pre id="diagnostic-result" class="diagnostic-result" hidden></pre>
       </section>
       <section class="control-section">
         <div class="source-head"><span class="source-icon phone-icon">▯</span><div><h3>iPhone</h3><span class="source-sub">StarCapture · Wi-Fi / USB</span></div><span class="dot" id="iphone-dot"></span></div>
@@ -67,6 +70,33 @@
         </article>
       </section>
       <div class="comparison-note"><span>↔</span><p>两条数据流分别配准和合成，Canon 图像不会补入手机图像。传输时间用于追踪文件，<strong>不代表硬件同步曝光</strong>。</p></div>
+      <section class="panel research-panel" aria-labelledby="research-title">
+        <div class="panel-heading"><h2 id="research-title">研究工作台 · 手机独立复原</h2><button id="manifest-button" class="secondary" type="button">导出会话记录</button></div>
+        <p class="hint">实时预览用于现场检查。下方实验重新读取手机原图，在保留天空背景的共同堆栈上比较。Canon 仅作为另行准备的训练目标或独立评价参考。</p>
+        <details><summary>采集分组与实验标签</summary>
+          <form id="study-form" class="research-fields">
+            <label>采集组 ID<input id="study-group" required maxlength="80" pattern="[A-Za-z0-9_-]+" placeholder="orion-night1-field1"></label>
+            <label>数据划分<select id="study-split"><option value="unassigned">尚未划分</option><option value="train">训练</option><option value="validation">验证</option><option value="test">测试</option></select></label>
+            <label>主要问题<select id="study-artifact"><option value="pilot">先导检查</option><option value="noise">Junchi · 噪声</option><option value="defocus">Edward · 轻度失焦</option><option value="gradient">Ke · 背景梯度</option></select></label>
+            <label>手机对焦条件<select id="study-focus"><option value="unknown">未记录</option><option value="normal">正常</option><option value="mild">轻度失焦</option><option value="moderate">中度失焦</option></select></label>
+            <label>手机数据角色<select id="study-phone_role"><option value="pilot">先导／未知</option><option value="custom_burst">自定义独立帧序列</option><option value="native_night">原生夜景外部对照</option></select></label>
+            <label>Canon 数据角色<select id="study-canon_role"><option value="unassigned">未分配</option><option value="training_target">训练目标素材</option><option value="evaluation_reference">独立深曝光评价参考</option><option value="c1_single">C1 单张外部对照</option><option value="c2_matched_stack">C2 等时长堆栈对照</option></select></label>
+            <label class="wide-field">采集记录（声明值；请核对 EXIF）<textarea id="study-notes" rows="3" maxlength="2000" placeholder="两端曝光、ISO、焦距／光圈；手机焦点位置；帧数与总用时；天空状态；参考曝光与排除原因"></textarea></label>
+            <button class="secondary" type="submit">保存实验标签</button>
+          </form>
+          <p class="hint">同一组的焦点序列、Canon 参考与派生图必须使用同一数据划分。不同 Canon 角色请建立不同会话，共用采集组 ID。此标签不会自动产生校准目标或地面真值。</p>
+        </details>
+        <form id="research-form" class="research-fields">
+          <label>工作图长边 / px<input id="research-side" type="number" min="128" max="1536" value="1024" required></label>
+          <label>RL 迭代数<input id="research-iterations" type="number" min="1" max="30" value="10" required></label>
+          <label>假设 PSF σ / 工作像素<input id="research-psf" type="number" min="0.4" max="5" step="0.1" value="1.5" required></label>
+          <label>共同输出 h₀ σ / 工作像素<input id="research-h0" type="number" min="0.4" max="5" step="0.1" value="0.8" required></label>
+          <button id="research-run" class="primary" type="submit">运行手机经典方法对比</button>
+        </form>
+        <p class="hint">1–64 张手机亮场；先停止采集并等处理完成。PSF 是手动高斯假设，尚未做手机标定。RL 可能放大噪声或产生振铃；不能凭更锐利认定恢复了暗星。所有预览共用拉伸。</p>
+        <p id="research-status" role="status">尚未运行。CNN / U-Net / GraXpert：待训练或接入；星点检测评分：待独立参考目录与验证集阈值。</p>
+        <div id="research-results"></div>
+      </section>
       <section class="bottom-grid">
         <div class="panel"><div class="panel-heading"><h2>图像传输</h2><span id="transfer-count" class="muted">最近 50 张</span></div>
           <form id="upload-form" class="drop-zone"><label for="upload-files">拖入图像，或选择文件</label><input id="upload-files" type="file" multiple accept=".dng,.cr3,.cr2,.tif,.tiff,.png,.jpg,.jpeg"><div class="upload-options"><select id="upload-device" aria-label="导入文件所属设备"><option value="canon">Canon 数据</option><option value="iphone">iPhone 数据</option></select><button class="secondary" id="upload-button" type="submit">导入所选文件</button></div><span class="hint" id="upload-progress">DNG / CR3 / TIFF / PNG / JPEG</span></form>

@@ -1,5 +1,7 @@
 # Starfield Studio
 
+**2026-11-12 更新：** Canon 明确选择 USB 端口并验证控制权；iPhone 增加握手/独立心跳及照片回执校验；新增实验分组和手机经典方法研究工作台。Mac 与 iOS 均需更新，详见 [更新、连接排错与研究工作流](docs/DEVICE_RESEARCH_UPDATE.md)。
+
 在 Apple Silicon MacBook Pro 上使用的星空采集控制台：Canon EOS R5 Mark II USB 接入、iPhone RAW 无线传输、两路独立实时堆栈，以及可选的家中 RTX 5090 计算连接。
 
 **这是可运行的首版工程系统。桌面测试已通过 macOS / Linux，iPhone 工程已通过 Swift 测试和未签名 Xcode 编译；iPhone / R5 II 真机联调仍需在你的设备上完成。** [构建验证记录](https://github.com/Edwardwang66/starfield-studio/actions/runs/41973661590)。不承诺设备快门硬同步，不将 Canon 图像混入 iPhone 成片，也不宣称已经追平相机。

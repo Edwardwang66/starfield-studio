@@ -92,7 +92,8 @@ final class SessionStore {
         // A crash between these writes leaves an auditable orphan, never an overwritten frame.
         MacSync.shared.enqueue(file: url, capturedAt: record["request_utc"] as? String ?? Self.utc(),
                                frameType: manifest["kind"] as? String ?? "light",
-                               rawMode: manifest["raw_mode"] as? String ?? "unknown")
+                               rawMode: manifest["raw_mode"] as? String ?? "unknown",
+                               captureMetadata: SyncCaptureMetadata.encode(record, captureID: directory.lastPathComponent))
     }
 
     func finish(status: String, reason: String?) throws {

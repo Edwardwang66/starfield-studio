@@ -18,5 +18,11 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python -m pip install --no-deps -e .
 chmod +x 'Setup Mac.command' 'Start Studio.command' 'Start Local Only.command'
-.venv/bin/python -m pytest tests/test_server.py tests/test_processing.py -q
+.venv/bin/python -m pytest tests/test_server.py tests/test_processing.py tests/test_devices.py tests/test_research.py -q
+if command -v gphoto2 >/dev/null 2>&1; then
+  gphoto2 --version
+else
+  echo 'Canon direct USB driver missing: install gphoto2 or use EOS Utility folder sync.'
+fi
+echo 'Hardware is not tested by setup. Set Canon USB mode to Photo Import/Remote Control; run device diagnostics and one-frame transfers in the UI.'
 echo 'Ready. Double-click Start Studio.command for iPhone LAN uploads, or Start Local Only.command for offline imports.'

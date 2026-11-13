@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import math
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
@@ -17,6 +20,7 @@ import socket
 import threading
 import time
 import uuid
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -83,6 +87,10 @@ class Hub:
         self.stacks = {}
         self.logs = []
         self.last_phone = None
+        self.phone_hello = None
+        self.analysis = {'state': 'idle', 'running': False}
+        self.analysis_thread = None
+        self.checking_canon = False
         self.addresses = []
         self.canon, self.watcher = CanonCapture(), StableFolderWatcher()
         self.remote_url = os.getenv('STARFIELD_REMOTE_URL', '').rstrip('/')
@@ -136,7 +144,7 @@ class Hub:
             self.logs = self.logs[-100:]
 
     def idle_required(self):
-        if self.busy or not self.jobs.empty() or self.canon.status()['running'] or self.watcher.status()['running']:
+        if self.busy or not self.jobs.empty() or self.canon.status()['running'] or self.watcher.status()['running'] or self.analysis['running'] or self.checking_canon:
             raise HTTPException(409, 'Stop acquisition and wait for queued frames before changing sessions or resetting.')
 
     def new_session(self, name):
@@ -145,6 +153,7 @@ class Hub:
             self.document = {'session': {'id': uuid.uuid4().hex, 'name': name, 'created_at': now()},
                              'generation': uuid.uuid4().hex, 'frames': []}
             self.engines, self.stacks = {}, {}
+            self.analysis = {'state': 'idle', 'running': False}
             self.save()
             return self.document['session']
 
@@ -159,6 +168,7 @@ class Hub:
             self.document = json.loads(path.read_text(encoding='utf-8'))
             self.document['generation'] = uuid.uuid4().hex
             self.engines, self.stacks = {}, {}
+            self.analysis = {'state': 'idle', 'running': False}
             for item in self.document['frames']:
                 if item['status'] not in ('excluded', 'calibration'):
                     item.update(status='queued', error=None)
@@ -179,11 +189,13 @@ class Hub:
             self.log(f'{device}: started a new stack; original files retained.')
 
     def ingest(self, temp, device, frame_id, filename, digest, session_id, captured_at=None,
-               frame_type='light', raw_mode='unknown'):
+               frame_type='light', raw_mode='unknown', capture_metadata=None):
         with self.lock:
             if self.stopping.is_set():
                 raise HTTPException(503, 'Server is stopping; retry after restart.')
             active = session_id == self.document['session']['id']
+            if active and self.analysis['running']:
+                raise HTTPException(503, 'Research run in progress; retry this frame after it completes.')
             target = self.document
             archive = self.root / 'sessions' / session_id / 'session.json'
             if not active:
@@ -210,6 +222,7 @@ class Hub:
                     'path': str(destination.relative_to(self.root)), 'received_at': now(),
                     'captured_at': captured_at, 'bytes': destination.stat().st_size,
                     'frame_type': frame_type, 'raw_mode': raw_mode,
+                    'capture_metadata': capture_metadata,
                     'status': 'calibration' if frame_type == 'dark' else 'queued', 'error': None}
             target['frames'].append(item)
             try:
@@ -308,9 +321,19 @@ class Hub:
 
     def state(self):
         with self.lock:
+            phone = {'state': 'waiting', 'message': '尚未验证手机 App 连接', 'last_seen': self.last_phone}
+            if self.phone_hello:
+                age = time.time() - self.phone_hello['timestamp']
+                same = self.phone_hello['session_id'] == self.document['session']['id']
+                phone.update(state='online' if age < 75 and same else 'stale',
+                             message=('手机握手正常' if same else '手机指向其他会话，请更新手机会话 ID') if age < 75 else '手机心跳已过期；检查 App 前台和网络',
+                             last_heartbeat=self.phone_hello['time'], target_session=self.phone_hello['session_id'])
+            elif self.last_phone:
+                phone.update(state='received', message='曾收到照片；尚未验证当前 App 连接')
             return json.loads(json.dumps({'session': self.document['session'],
                 'devices': {'canon': self.canon.status(), 'watcher': self.watcher.status(),
-                            'iphone': {'state': 'received' if self.last_phone else 'waiting', 'last_seen': self.last_phone}},
+                            'iphone': phone},
+                'research': self.analysis if self.analysis['running'] else self.document.get('research', self.analysis),
                 'frames': [{k: v for k, v in item.items() if k != 'path'} for item in self.document['frames'][-300:]],
                 'stacks': self.stacks, 'logs': self.logs, 'queue_count': self.jobs.qsize(), 'busy': self.busy,
                 'total_frames': len(self.document['frames']),
@@ -325,6 +348,8 @@ class Hub:
         self.watcher.stop()
         if self.thread.is_alive():
             self.thread.join(timeout=30)
+        if self.analysis_thread and self.analysis_thread.is_alive():
+            self.analysis_thread.join(timeout=30)
 
 
 class SessionInput(BaseModel):
@@ -338,6 +363,28 @@ class OpenSessionInput(BaseModel):
 class CaptureInput(BaseModel):
     interval_seconds: float = Field(default=1, ge=0, le=3600)
     frames: int = Field(default=0, ge=0, le=4096)
+    port: str | None = Field(default=None, pattern=r'^usb:\d+,\d+$')
+
+
+class PhoneHello(BaseModel):
+    session_id: str = Field(pattern=r'^[A-Za-z0-9_-]{1,128}$')
+
+
+class StudyInput(BaseModel):
+    group_id: str = Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
+    split: Literal['unassigned', 'train', 'validation', 'test'] = 'unassigned'
+    artifact: Literal['pilot', 'noise', 'defocus', 'gradient'] = 'pilot'
+    focus: Literal['unknown', 'normal', 'mild', 'moderate'] = 'unknown'
+    phone_role: Literal['pilot', 'custom_burst', 'native_night'] = 'pilot'
+    canon_role: Literal['unassigned', 'training_target', 'evaluation_reference', 'c1_single', 'c2_matched_stack'] = 'unassigned'
+    notes: str = Field(default='', max_length=2000)
+
+
+class ResearchInput(BaseModel):
+    max_side: int = Field(default=1024, ge=128, le=1536)
+    iterations: int = Field(default=10, ge=1, le=30)
+    psf_sigma: float = Field(default=1.5, ge=.4, le=5)
+    h0_sigma: float = Field(default=.8, ge=.4, le=5)
 
 
 class DeviceInput(BaseModel):
@@ -400,6 +447,104 @@ def create_app(data_dir=None, token=None, max_side=2048):
         from .usb_network import detect_usb_network
         return detect_usb_network(request.url.port or 80)
 
+    @app.post('/api/iphone/hello')
+    def iphone_hello(body: PhoneHello):
+        with hub.lock:
+            if not (hub.root / 'sessions' / body.session_id / 'session.json').is_file():
+                raise HTTPException(409, 'Unknown session ID. Copy a session ID from this Mac.')
+            stamp = now()
+            hub.phone_hello = {'session_id': body.session_id, 'timestamp': time.time(), 'time': stamp}
+            return {'ok': True, 'service': 'Starfield Studio', 'session_id': body.session_id,
+                    'active_session': hub.document['session']['id'], 'server_time': stamp}
+
+    @app.get('/api/diagnostics')
+    def diagnostics():
+        from .diagnostics import connection_diagnostics
+        report = connection_diagnostics()
+        report['captured_at'] = now()
+        # Deliberately omit tokens, frame filenames and acquisition directories.
+        report['canon'] = {k: v for k, v in hub.canon.status().items()
+                           if k in ('state', 'devices', 'selected_port', 'model', 'checked_at')}
+        report['iphone'] = hub.state()['devices']['iphone']
+        return report
+
+    @app.put('/api/study')
+    def study(body: StudyInput):
+        with hub.lock:
+            hub.idle_required()
+            if body.canon_role == 'training_target' and body.split in ('test', 'validation'):
+                raise HTTPException(422, 'Training targets must not be assigned to validation/test groups.')
+            for path in (hub.root / 'sessions').glob('*/session.json'):
+                other = json.loads(path.read_text(encoding='utf-8'))['session']
+                meta = other.get('study', {})
+                if other['id'] != hub.document['session']['id'] and meta.get('group_id') == body.group_id and meta.get('split') != body.split:
+                    raise HTTPException(409, 'All sessions in a capture group must use the same split; related focus series and references stay together.')
+            previous = hub.document['session'].get('study')
+            hub.document['session']['study'] = body.model_dump()
+            try:
+                hub.save()
+            except Exception:
+                if previous is None:
+                    hub.document['session'].pop('study', None)
+                else:
+                    hub.document['session']['study'] = previous
+                raise
+            return body.model_dump()
+
+    @app.get('/api/session/manifest')
+    def manifest():
+        with hub.lock:
+            return JSONResponse(hub.document, headers={'Content-Disposition': 'attachment; filename="session-manifest.json"'})
+
+    @app.post('/api/research/run')
+    def research_run(body: ResearchInput):
+        from .research import run_classical
+        with hub.lock:
+            hub.idle_required()
+            frames = [f.copy() for f in hub.document['frames'] if f['device'] == 'iphone'
+                      and f.get('frame_type', 'light') == 'light' and f['status'] != 'excluded']
+            if not frames or len(frames) > 64:
+                raise HTTPException(422, 'Research diagnostic needs 1–64 phone light frames; Canon is never an input.')
+            sid = hub.document['session']['id']
+            run_id = uuid.uuid4().hex
+            folder = hub.root / 'sessions' / sid / 'research' / run_id
+            study_metadata = hub.document['session'].get('study', {}).copy()
+            hub.analysis = {'state': 'running', 'running': True, 'id': run_id, 'session_id': sid}
+            def work():
+                try:
+                    result = run_classical([hub.root / f['path'] for f in frames], folder, **body.model_dump())
+                    result['study'] = study_metadata
+                    result['input_sha256'] = [f['sha256'] for f in frames]
+                    result['session_id'], result['id'] = sid, run_id
+                    atomic_json(folder / 'run.json', result)
+                    prefix = f'/api/files/{sid}/research/{run_id}/'
+                    result['preview_urls'] = [prefix+p for p in result['previews']]
+                    result['linear_urls'] = [prefix+p.name for p in sorted(folder.glob('*.tiff'))]
+                    result['summary_url'] = f'/api/research/result/{sid}/{run_id}'
+                    with hub.lock:
+                        hub.analysis = {'state': 'complete', 'running': False, 'id': run_id, 'result': result}
+                        hub.document['research'] = hub.analysis
+                        hub.save()
+                        hub.log('Phone-only classical diagnostic complete; learned models and reference scoring are not available.')
+                except Exception as error:
+                    with hub.lock:
+                        hub.analysis = {'state': 'error', 'running': False, 'error': str(error), 'id': run_id}
+                        hub.document['research'] = hub.analysis
+                        hub.save()
+                        hub.log(f'Research run failed: {error}', 'error')
+            hub.analysis_thread = threading.Thread(target=work, name='research-run', daemon=True)
+            hub.analysis_thread.start()
+            return hub.analysis.copy()
+
+    @app.get('/api/research/result/{sid}/{run_id}')
+    def research_result(sid: str, run_id: str):
+        if not IDENTIFIER.fullmatch(sid) or not IDENTIFIER.fullmatch(run_id):
+            raise HTTPException(422, 'Invalid identifier')
+        path = hub.root / 'sessions' / sid / 'research' / run_id / 'run.json'
+        if not path.is_file():
+            raise HTTPException(404, 'Research run not found')
+        return FileResponse(path, media_type='application/json', filename='research-run.json')
+
     @app.get('/api/sessions')
     def sessions():
         with hub.lock:
@@ -421,6 +566,8 @@ def create_app(data_dir=None, token=None, max_side=2048):
     def retry(body: DeviceInput):
         device_check(body.device)
         with hub.lock:
+            if hub.analysis['running']:
+                raise HTTPException(409, 'Wait for the research run before retrying live processing.')
             count = 0
             for item in hub.document['frames']:
                 if item['device'] == body.device and item['status'] in ('error', 'rejected'):
@@ -448,6 +595,28 @@ def create_app(data_dir=None, token=None, max_side=2048):
         claimed = request.headers.get('x-content-sha256')
         if claimed and not re.fullmatch('[a-fA-F0-9]{64}', claimed):
             raise HTTPException(422, 'Invalid SHA-256 header')
+        capture_metadata = None
+        metadata_header = request.headers.get('x-capture-metadata')
+        if metadata_header:
+            allowed = {'phone_capture_id', 'request_utc', 'callback_utc', 'requested_exposure_seconds',
+                       'requested_iso', 'device_exposure_seconds_at_request', 'device_iso_at_request',
+                       'lens_position_at_request', 'lens_aperture_at_request', 'raw_width', 'raw_height'}
+            try:
+                if len(metadata_header) > 5500 or device != 'iphone':
+                    raise ValueError('Invalid metadata size or device')
+                capture_metadata = json.loads(base64.b64decode(metadata_header, validate=True))
+                if not isinstance(capture_metadata, dict) or not set(capture_metadata).issubset(allowed):
+                    raise ValueError('Invalid metadata keys')
+                for value in capture_metadata.values():
+                    if value is None:
+                        continue
+                    if isinstance(value, str) and len(value) <= 250:
+                        continue
+                    if isinstance(value, (float, int)) and not isinstance(value, bool) and math.isfinite(value):
+                        continue
+                    raise ValueError('Invalid metadata value')
+            except (ValueError, TypeError, binascii.Error, UnicodeDecodeError, OverflowError) as error:
+                raise HTTPException(422, 'Invalid capture metadata header') from error
         async with uploads:
             temp = hub.root / 'incoming' / (uuid.uuid4().hex + '.part')
             digest, size = hashlib.sha256(), 0
@@ -466,8 +635,9 @@ def create_app(data_dir=None, token=None, max_side=2048):
                 if size == 0 or (claimed and not hmac.compare_digest(claimed.lower(), digest.hexdigest())):
                     raise HTTPException(422, 'Empty upload or checksum mismatch; retry original file.')
                 item, created = hub.ingest(temp, device, frame_id, filename, digest.hexdigest(), session_id,
-                                           captured_at, frame_type, raw_mode)
+                                           captured_at, frame_type, raw_mode, capture_metadata)
                 item.pop('path', None)
+                item['session_id'] = session_id
                 return JSONResponse(item, status_code=201 if created else 200)
             finally:
                 temp.unlink(missing_ok=True)
@@ -493,20 +663,33 @@ def create_app(data_dir=None, token=None, max_side=2048):
         return FileResponse(path, filename=f'{device}-linear.tiff')
 
     @app.get('/api/canon/detect')
-    def detect():
+    def detect(port: str | None = None):
+        if port is not None and not re.fullmatch(r'usb:\d+,\d+', port):
+            raise HTTPException(422, 'Invalid USB port')
+        with hub.lock:
+            if hub.checking_canon or hub.watcher.status()['running'] or hub.analysis['running']:
+                raise HTTPException(409, 'Stop folder sync/research and wait for the current Canon probe.')
+            hub.checking_canon = True
         try:
-            return {'cameras': hub.canon.detect()}
+            return {'cameras': hub.canon.detect(port), 'status': hub.canon.status()}
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(503, str(exc)) from exc
+        finally:
+            with hub.lock:
+                hub.checking_canon = False
 
     @app.post('/api/canon/start')
     def canon_start(body: CaptureInput):
         with hub.lock:
+            if hub.checking_canon or hub.watcher.status()['running'] or hub.analysis['running']:
+                raise HTTPException(409, 'Stop folder sync/research before direct Canon capture.')
             sid = hub.document['session']['id']
             folder = hub.root / 'sessions' / sid / 'tether'
             try:
                 hub.canon.start(folder, lambda p: hub.ingest_path(p, 'canon', sid),
-                                interval_seconds=body.interval_seconds, frames=body.frames)
+                                interval_seconds=body.interval_seconds, frames=body.frames, port=body.port)
             except Exception as exc:
                 raise HTTPException(409, str(exc)) from exc
         return hub.canon.status()
@@ -523,6 +706,8 @@ def create_app(data_dir=None, token=None, max_side=2048):
         if not path.is_dir() or path.is_relative_to(hub.root):
             raise HTTPException(422, 'Choose an existing download folder outside the Studio data directory.')
         with hub.lock:
+            if hub.checking_canon or hub.canon.status()['running'] or hub.analysis['running']:
+                raise HTTPException(409, 'Stop direct Canon capture/research before folder sync.')
             sid = hub.document['session']['id']
             try:
                 hub.watcher.start(path, lambda p: hub.ingest_path(p, body.device, sid))
