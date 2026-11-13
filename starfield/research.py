@@ -15,6 +15,7 @@ from PIL import Image
 
 from .processing import decode_image, remove_background, find_stars, estimate_transform
 from .benchmark.background import source_mask, tile_samples, evaluate, aperture_contrast
+from .fusion import clipped_stack
 
 
 def gaussian_psf(sigma):
@@ -55,19 +56,25 @@ def background_rl(observation, background, kernel, iterations):
     return source, offset
 
 
-def run_classical(paths, output, *, max_side=1024, iterations=10, psf_sigma=1.5, h0_sigma=.8):
+def run_classical(paths, output, *, max_side=1024, iterations=10, psf_sigma=1.5, h0_sigma=.8, clip_sigma=3.):
     if not paths or len(paths) > 64 or not 128 <= max_side <= 1536:
         raise ValueError('Use 1–64 phone frames, working long edge 128–1536 px')
+    if not np.isfinite(clip_sigma) or not 2 <= clip_sigma <= 8:
+        raise ValueError('Clipping threshold must be 2–8 sigma')
     kernel, target_kernel = gaussian_psf(psf_sigma), gaussian_psf(h0_sigma)
     start = time.perf_counter()
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     accepted, rejected = [], []
     ref, ref_stars, sums, weights, valid_all = None, None, None, None, None
-    for path in paths:
+    for input_index, path in enumerate(paths):
         try:
             observation, info = decode_image(Path(path), max_side)
+            if not np.isfinite(observation).all():
+                raise ValueError('Nonfinite input observation')
             guide, sigma = remove_background(observation)
+            if not np.isfinite(sigma) or sigma <= 0:
+                raise ValueError('Invalid frame noise estimate')
             gray = guide.mean(axis=2).astype(np.float32)
             stars = find_stars(gray)
             if len(paths) > 1 and len(stars) < 4:
@@ -94,10 +101,10 @@ def run_classical(paths, output, *, max_side=1024, iterations=10, psf_sigma=1.5,
                 sums += observation*weight[..., None]
                 weights += weight
                 valid_all &= valid
-            accepted.append({'file': Path(path).name, **info, **registration,
+            accepted.append({'file': Path(path).name, 'input_index': input_index, **info, **registration,
                              'alignment_transform': transform.tolist(), 'noise_sigma_proxy': sigma})
         except Exception as error:
-            rejected.append({'file': Path(path).name, 'reason': str(error)})
+            rejected.append({'file': Path(path).name, 'input_index': input_index, 'reason': str(error)})
     if not accepted:
         raise ValueError('No usable phone frames: ' + json.dumps(rejected))
     stack = (sums/np.maximum(weights[..., None], 1e-20)).astype(np.float32)
@@ -129,9 +136,35 @@ def run_classical(paths, output, *, max_side=1024, iterations=10, psf_sigma=1.5,
         tifffile.imwrite(output/f'{method}-signed.tiff', signed, photometric='rgb')
         results.append(metrics)
         if method == 'quadratic':
+            quadratic_sky = background
             source, offset = background_rl(stack, background, kernel, iterations)
             products['quadratic-rl-h0'] = convolve(source, target_kernel)
             tifffile.imwrite(output/'quadratic-rl-h0.tiff', products['quadratic-rl-h0'], photometric='rgb')
+    noise = {'status': 'unavailable', 'reason': 'At least three accepted frames are required for temporal clipping.',
+             'clip_sigma': float(clip_sigma), 'threshold': float(clip_sigma),
+             'frames_used': len(accepted), 'rejected_sample_fraction': None, 'elapsed_seconds': 0.}
+    if len(accepted) >= 3:
+        noise_start = time.perf_counter()
+        try:
+            clipped, support, rejections, noise = clipped_stack(
+                paths, accepted, max_side=max_side, shape=stack.shape,
+                scratch_dir=output, score_mask=valid_score, clip_sigma=clip_sigma)
+        except (OSError, ValueError) as error:
+            noise['reason'] = f'Noise comparison unavailable: {error}'
+            noise['elapsed_seconds'] = time.perf_counter()-noise_start
+        else:
+            # Isolate fusion: reuse the original weighted mean's sky exactly.
+            # Never fit a new background or RL model to the clipped alternative.
+            signed = clipped-quadratic_sky
+            products['noise-clipped-no-deblur'] = signed
+            tifffile.imwrite(output/'noise-clipped-stack.tiff', clipped, photometric='rgb')
+            tifffile.imwrite(output/'noise-clipped-signed.tiff', signed, photometric='rgb')
+            tifffile.imwrite(output/'noise-sample-support.tiff', support, photometric='rgb')
+            tifffile.imwrite(output/'noise-sample-rejections.tiff', rejections, photometric='rgb')
+    noise['background'] = 'same quadratic-sky.tiff fitted only to the original weighted mean; no refit'
+    noise['geometry'] = 'same accepted frame indices, saved transforms, source mask, tiles and eroded interior'
+    noise['baseline_preview'] = 'quadratic-no-deblur.png'
+    noise['comparison_preview'] = 'noise-clipped-no-deblur.png' if noise['status'] == 'available' else None
     # One display stretch for every panel. TIFF arrays never undergo stretching.
     base = products['quadratic-no-deblur'][valid_score]
     low = float(np.percentile(base, .5))
@@ -148,6 +181,7 @@ def run_classical(paths, output, *, max_side=1024, iterations=10, psf_sigma=1.5,
                        'sigma_working_px': psf_sigma, 'h0_sigma_working_px': h0_sigma},
                'rl_positive_offset': offset, 'display': {'low': low, 'range': high, 'asinh': 10},
                'valid_area_mp': float(valid_score.sum()/1e6), 'background_metrics': results,
+               'noise_comparison': noise,
                'elapsed_seconds': time.perf_counter()-start, 'previews': names,
                'limitations': ['Pilot, not a validated P0 benchmark: no sensor dark/flat calibration.',
                    'Fixed-exposure/ISO/focus within each input burst must be checked by operator.',
@@ -155,6 +189,7 @@ def run_classical(paths, output, *, max_side=1024, iterations=10, psf_sigma=1.5,
                    'RL PSF is a declared approximation; ringing and false stars require reference scoring.',
                    'No CNN/U-Net/GraXpert weights loaded. No reference catalog: recall/precision/FP are unavailable.',
                    'Background metrics are diagnostics, not evidence of camera parity.']}
+    summary['limitations'].append('Temporal clipping can reject variable or misregistered sources; no denoising or faint-source accuracy claim.')
     before = aperture_contrast(products['quadratic-no-deblur'], positions)
     after = aperture_contrast(products['quadratic-rl-h0'], positions)
     usable = np.isfinite(before) & np.isfinite(after) & (before > 1e-7)

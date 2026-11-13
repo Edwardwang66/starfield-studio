@@ -34,7 +34,7 @@ final class SessionStore {
         try fm.createDirectory(at: directory, withIntermediateDirectories: false)
         let log = directory.appendingPathComponent("frames.jsonl")
         guard fm.createFile(atPath: log.path, contents: nil) else {
-            throw CaptureError.message("无法创建帧记录文件。")
+            throw CaptureError.message("Could not create the frame log.")
         }
         records = try FileHandle(forWritingTo: log)
         manifest = [
@@ -72,11 +72,11 @@ final class SessionStore {
     }
 
     func saveFrame(data: Data, index: Int, record: [String: Any]) throws {
-        guard !closed else { throw CaptureError.message("拍摄文件夹已经关闭。") }
+        guard !closed else { throw CaptureError.message("This capture folder is already closed.") }
         let name = String(format: "frame_%04d.dng", index)
         let url = directory.appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath: url.path) else {
-            throw CaptureError.message("帧文件已存在，拒绝覆盖。")
+            throw CaptureError.message("The frame file already exists and will not be overwritten.")
         }
         try data.write(to: url, options: .atomic)
         var entry = record
@@ -150,7 +150,7 @@ final class SessionStore {
         }
         if let coordinationError { throw coordinationError }
         if let copyError { throw copyError }
-        guard copied else { throw CaptureError.message("无法创建 ZIP，请从“文件”App 导出原始文件夹。") }
+        guard copied else { throw CaptureError.message("Could not create a ZIP. Export the original folder from the Files app.") }
         return destination
     }
 

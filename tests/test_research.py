@@ -46,6 +46,8 @@ def test_research_run_exports_real_arrays_common_stretch_and_failures(tmp_path):
     result = run_classical([path, tmp_path/'missing.tiff'], tmp_path/'run', max_side=160, iterations=4)
     assert result['frames_used'] == 1 and len(result['rejected']) == 1
     assert len(result['previews']) == 5
+    assert result['noise_comparison']['status'] == 'unavailable'
+    assert 'three' in result['noise_comparison']['reason']
     assert result['background_metrics'][2]['heldout_rmse'] < result['background_metrics'][0]['heldout_rmse']
     signed = tifffile.imread(tmp_path/'run/quadratic-signed.tiff')
     assert signed.min() < 0
@@ -79,3 +81,49 @@ def test_bad_first_frame_does_not_poison_burst_registration(tmp_path):
     assert result['rejected'][0]['file'] == 'blank.tiff'
     transform = np.asarray(result['accepted'][1]['alignment_transform'])
     np.testing.assert_allclose(transform[:, 2], [-2, 1], atol=.1)
+    assert result['noise_comparison']['status'] == 'unavailable'
+
+
+def test_real_burst_noise_comparison_uses_frozen_sky_and_stretch(tmp_path):
+    from PIL import Image
+    rng = np.random.default_rng(73)
+    scene = np.zeros((192, 192, 3), np.float32)
+    for x, y in [(35, 35), (75, 90), (135, 40), (40, 140), (130, 130), (80, 45)]:
+        scene[y, x] = .8
+    scene = convolve(scene, gaussian_psf(1)) + .04
+    paths = []
+    for index in range(5):
+        # Repeated basenames exercise saved input indices in the second pass.
+        directory = tmp_path / str(index)
+        directory.mkdir()
+        frame = scene + rng.normal(0, .0003, scene.shape).astype('float32')
+        if index == 0:
+            frame[100, 100] += .5
+        path = directory / 'phone.tiff'
+        tifffile.imwrite(path, frame, photometric='rgb')
+        paths.append(path)
+    output = tmp_path / 'comparison'
+    result = run_classical(paths, output, max_side=192, iterations=2, clip_sigma=3)
+    assert result['frames_used'] == 5
+    assert [frame['input_index'] for frame in result['accepted']] == list(range(5))
+    assert len(result['previews']) == 6
+    report = result['noise_comparison']
+    assert report['status'] == 'available' and report['rejected_sample_fraction'] > 0
+    clipped = tifffile.imread(output / 'noise-clipped-stack.tiff')
+    weighted = tifffile.imread(output / 'shared-stack.tiff')
+    assert abs(clipped[100, 100].mean() - .04) < .005
+    assert weighted[100, 100].mean() > .08
+    sky = tifffile.imread(output / 'quadratic-sky.tiff')
+    signed = tifffile.imread(output / 'noise-clipped-signed.tiff')
+    np.testing.assert_array_equal(signed, clipped - sky)
+    assert signed.min() < 0
+    support = tifffile.imread(output / 'noise-sample-support.tiff')
+    rejections = tifffile.imread(output / 'noise-sample-rejections.tiff')
+    valid = np.asarray(Image.open(output / 'valid-mask.png')) > 0
+    np.testing.assert_array_equal((support + rejections)[valid], 5)
+    assert report['rejected_sample_fraction'] == float(rejections[valid].sum() / (valid.sum()*5*3))
+    low, high = result['display']['low'], result['display']['range']
+    preview = np.arcsinh(np.maximum(signed-low, 0)/high*10) / np.arcsinh(10)
+    preview[~valid] = 0
+    np.testing.assert_array_equal(np.asarray(Image.open(output / 'noise-clipped-no-deblur.png')),
+                                  (np.clip(preview, 0, 1)*255).astype('uint8'))

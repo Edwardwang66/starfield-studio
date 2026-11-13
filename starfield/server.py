@@ -25,7 +25,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .devices import CanonCapture, StableFolderWatcher, IMAGE_SUFFIXES
 from .processing import LiveStack
@@ -321,15 +321,15 @@ class Hub:
 
     def state(self):
         with self.lock:
-            phone = {'state': 'waiting', 'message': '尚未验证手机 App 连接', 'last_seen': self.last_phone}
+            phone = {'state': 'waiting', 'message': 'Phone app connection has not been verified', 'last_seen': self.last_phone}
             if self.phone_hello:
                 age = time.time() - self.phone_hello['timestamp']
                 same = self.phone_hello['session_id'] == self.document['session']['id']
                 phone.update(state='online' if age < 75 and same else 'stale',
-                             message=('手机握手正常' if same else '手机指向其他会话，请更新手机会话 ID') if age < 75 else '手机心跳已过期；检查 App 前台和网络',
+                             message=('Phone handshake verified' if same else 'Phone targets another session. Update the session ID on your phone.') if age < 75 else 'Phone heartbeat expired. Check the network and keep StarCapture in the foreground.',
                              last_heartbeat=self.phone_hello['time'], target_session=self.phone_hello['session_id'])
             elif self.last_phone:
-                phone.update(state='received', message='曾收到照片；尚未验证当前 App 连接')
+                phone.update(state='received', message='Photos were received earlier; the current app connection is unverified')
             return json.loads(json.dumps({'session': self.document['session'],
                 'devices': {'canon': self.canon.status(), 'watcher': self.watcher.status(),
                             'iphone': phone},
@@ -371,6 +371,7 @@ class PhoneHello(BaseModel):
 
 
 class StudyInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     group_id: str = Field(min_length=1, max_length=80, pattern=r'^[A-Za-z0-9_-]+$')
     split: Literal['unassigned', 'train', 'validation', 'test'] = 'unassigned'
     artifact: Literal['pilot', 'noise', 'defocus', 'gradient'] = 'pilot'
@@ -378,6 +379,10 @@ class StudyInput(BaseModel):
     phone_role: Literal['pilot', 'custom_burst', 'native_night'] = 'pilot'
     canon_role: Literal['unassigned', 'training_target', 'evaluation_reference', 'c1_single', 'c2_matched_stack'] = 'unassigned'
     notes: str = Field(default='', max_length=2000)
+    phone_capture_seconds: float | None = Field(default=None, gt=0, le=86400, allow_inf_nan=False)
+    canon_capture_seconds: float | None = Field(default=None, gt=0, le=86400, allow_inf_nan=False)
+    comparison_grid_id: str = Field(default='', max_length=100)
+    reference_set_id: str = Field(default='', max_length=100)
 
 
 class ResearchInput(BaseModel):
@@ -385,6 +390,7 @@ class ResearchInput(BaseModel):
     iterations: int = Field(default=10, ge=1, le=30)
     psf_sigma: float = Field(default=1.5, ge=.4, le=5)
     h0_sigma: float = Field(default=.8, ge=.4, le=5)
+    clip_sigma: float = Field(default=3, ge=2, le=8)
 
 
 class DeviceInput(BaseModel):
@@ -496,6 +502,24 @@ def create_app(data_dir=None, token=None, max_side=2048):
         with hub.lock:
             return JSONResponse(hub.document, headers={'Content-Disposition': 'attachment; filename="session-manifest.json"'})
 
+    @app.get('/api/benchmark')
+    def benchmark(session_id: str | None = None):
+        from .protocol import benchmark_report
+        with hub.lock:
+            sid = session_id or hub.document['session']['id']
+            if not IDENTIFIER.fullmatch(sid):
+                raise HTTPException(422, 'Invalid session ID')
+            documents = [json.loads(path.read_text(encoding='utf-8'))
+                         for path in (hub.root / 'sessions').glob('*/session.json')]
+            if not any(d['session']['id'] == sid for d in documents):
+                raise HTTPException(404, 'Session not found')
+            return benchmark_report(documents, sid)
+
+    @app.get('/api/research/protocol')
+    def protocol():
+        from .protocol import research_protocol
+        return research_protocol()
+
     @app.post('/api/research/run')
     def research_run(body: ResearchInput):
         from .research import run_classical
@@ -514,6 +538,8 @@ def create_app(data_dir=None, token=None, max_side=2048):
                 try:
                     result = run_classical([hub.root / f['path'] for f in frames], folder, **body.model_dump())
                     result['study'] = study_metadata
+                    from .protocol import research_protocol
+                    result['protocol'] = research_protocol()
                     result['input_sha256'] = [f['sha256'] for f in frames]
                     result['session_id'], result['id'] = sid, run_id
                     atomic_json(folder / 'run.json', result)

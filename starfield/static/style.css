@@ -13,3 +13,32 @@ textarea{width:100%;box-sizing:border-box;background:#111823;color:#edf2f7;borde
 .research-gallery figcaption{font-size:12px;padding-top:8px}
 .diagnostic-result{white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;max-height:320px;overflow:auto}
 .research-downloads{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+
+/* Let English labels wrap without squeezing controls or clipping content. */
+.workspace>* , .preview-grid>* , .research-fields>*{min-width:0}
+.export-row,.panel-heading,.upload-options,.main-footer{flex-wrap:wrap}
+.inline-input>button,.source-icon,.source-head>.dot{flex-shrink:0}
+.button-pair>button{min-width:0}
+.empty-state{padding:16px}
+.preview-caption{max-width:calc(100% - 26px)}
+.logs li{grid-template-columns:84px minmax(0,1fr)}
+.research-panel th{white-space:normal;min-width:130px;line-height:1.5}
+.research-panel .panel-heading{padding:0 0 17px}
+.main-footer{gap:10px}
+.benchmark-actions{display:flex;flex-wrap:wrap;gap:8px}
+#benchmark-status{margin:14px 0;line-height:1.6;color:var(--accent)}
+#benchmark-results h3{margin:18px 0 9px;font-size:13px}
+#benchmark-results p,#benchmark-results li{font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+#benchmark-results p+p{margin-top:7px}
+.benchmark-panel .table-wrap{max-height:360px}
+.benchmark-panel td{white-space:pre-line;max-width:none;min-width:100px;vertical-align:top;overflow-wrap:anywhere}
+.benchmark-panel td:last-child{min-width:240px}
+@media(max-width:1100px){.image-tools{flex-wrap:wrap}.image-tools .stream-metrics{flex-basis:100%}}
+@media(max-width:520px){
+  .topbar{height:auto;min-height:83px;padding:16px 19px;gap:14px;flex-wrap:wrap}
+  .top-status{flex-wrap:wrap}
+  .sidebar{grid-template-columns:minmax(0,1fr)}
+  .field-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .research-panel{padding:16px}
+  .research-fields,.research-gallery{grid-template-columns:minmax(0,1fr)}
+}

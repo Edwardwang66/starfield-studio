@@ -65,7 +65,7 @@ struct UploadQueueState: Codable {
 enum SyncSession {
     enum ValidationError: LocalizedError {
         case invalid
-        var errorDescription: String? { "请完整复制 Mac 界面上的会话 ID。" }
+        var errorDescription: String? { "Copy the complete session ID from the Mac interface." }
     }
     static func normalize(_ input: String) throws -> String {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -79,7 +79,7 @@ enum SyncSession {
 enum SyncEndpoint {
     enum ValidationError: LocalizedError {
         case invalid
-        var errorDescription: String? { "请输入 Mac 的局域网地址，例如 http://192.168.1.2:8765；公网地址必须使用 HTTPS。" }
+        var errorDescription: String? { "Enter the Mac's local network address, such as http://192.168.1.2:8765. Public addresses require HTTPS." }
     }
 
     static func normalize(_ input: String) throws -> String {

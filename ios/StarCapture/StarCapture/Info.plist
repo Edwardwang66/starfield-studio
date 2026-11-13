@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>StarCapture</string>
     <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
@@ -10,9 +11,9 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSRequiresIPhoneOS</key><true/>
-    <key>NSCameraUsageDescription</key><string>用于拍摄独立 RAW 星空序列并保存到本机。</string>
-    <key>NSMotionUsageDescription</key><string>可选记录拍摄时的相对姿态，辅助研究星空配准。</string>
-    <key>NSLocalNetworkUsageDescription</key><string>向同一网络上的 Mac Starfield Studio 自动传输保存的星空 RAW 照片。</string>
+    <key>NSCameraUsageDescription</key><string>Capture RAW sequences of the night sky and save them on this iPhone.</string>
+    <key>NSMotionUsageDescription</key><string>Optionally record relative device orientation during capture to support research into star alignment.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Automatically transfer saved RAW sky photos to Starfield Studio on a Mac on the same network.</string>
     <key>NSAppTransportSecurity</key><dict>
         <key>NSAllowsArbitraryLoads</key><true/>
     </dict>

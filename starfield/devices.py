@@ -170,7 +170,7 @@ class CanonCapture(_Adapter):
             if process.returncode:
                 detail = (error or output or "gphoto2 failed").strip()[-1500:]
                 if any(term in detail.lower() for term in ('claim', 'busy', 'lock', '-53')):
-                    detail += '\nUSB 控制权被占用：退出 EOS Utility、图像捕捉和其他联机软件，再拔插 Canon 数据线重试。若使用 EOS Utility，请改用文件夹同步，停止直接采集。'
+                    detail += '\nUSB control is busy. Quit EOS Utility, Image Capture, and other tethering apps, then reconnect the Canon data cable. To use EOS Utility, stop direct capture and use folder sync instead.'
                 raise RuntimeError(detail)
             return output
         except subprocess.TimeoutExpired:
@@ -197,13 +197,13 @@ class CanonCapture(_Adapter):
     def _select(devices, port=None):
         candidates = [d for d in devices if d['canon'] and (not port or d['port'] == port)]
         if len(candidates) != 1:
-            raise RuntimeError('Select one detected Canon USB port. 未找到唯一 Canon：检查数据线、电源、USB 模式 Photo Import/Remote Control；若系统可见但驱动未识别，更新 gphoto2/libgphoto2 或使用 EOS Utility 文件夹同步。')
+            raise RuntimeError('Select one detected Canon USB port. No unique Canon was selected. Check the data cable, power, and USB mode: Photo Import/Remote Control. If macOS sees the camera but the driver does not, update gphoto2/libgphoto2 or use EOS Utility folder sync.')
         return candidates[0]
 
     def _probe(self, executable, device):
         self._run([executable, '--port', device['port'], '--camera', device['model'], '--summary'], 20)
         self._update(selected_port=device['port'], model=device['model'], state='ready',
-                     checked_at=time.time(), message='Canon 控制连接已验证；实际拍摄仍需试传。')
+                     checked_at=time.time(), message='Canon control verified. Capture one test frame to check transfer.')
 
     def detect(self, port=None) -> list[str]:
         with self._lock:
@@ -215,7 +215,7 @@ class CanonCapture(_Adapter):
             devices = self._discover(executable)
             canons = [d for d in devices if d['canon']]
             if len(canons) > 1 and not port:
-                self._update(state='selection_required', message='检测到多个 Canon，请选择端口后重新验证。')
+                self._update(state='selection_required', message='Multiple Canon cameras found. Select a USB port and verify again.')
             else:
                 self._probe(executable, self._select(devices, port))
             return [d['label'] for d in devices]
@@ -239,7 +239,7 @@ class CanonCapture(_Adapter):
             try:
                 device = self._select(self._discover(executable), port)
                 self._probe(executable, device)
-                self._update(state='capturing', message='Canon 采集中')
+                self._update(state='capturing', message='Capturing from Canon')
                 while not self._stop.is_set() and (frames == 0 or count < frames):
                     # %C preserves camera-provided extension; %n disambiguates RAW+JPEG.
                     prefix = f"canon_{uuid.uuid4().hex}"

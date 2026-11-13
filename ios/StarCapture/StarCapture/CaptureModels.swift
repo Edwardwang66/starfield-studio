@@ -4,11 +4,11 @@ enum RawMode: String, CaseIterable, Identifiable {
     case bayer = "bayer_raw"
     case proRAW = "apple_proraw"
     var id: String { rawValue }
-    var title: String { self == .bayer ? "Bayer RAW · 推荐" : "Apple ProRAW · 已处理" }
+    var title: String { self == .bayer ? "Bayer RAW · Recommended" : "Apple ProRAW · Processed" }
 }
 
 struct CameraCapabilities {
-    var name = "正在检测相机"
+    var name = "Detecting camera…"
     var minExposure = 0.0001
     var maxExposure = 1.0
     var minISO: Float = 25
@@ -31,13 +31,13 @@ struct CapturePlan {
     var recordMotion = false
 
     func validate(_ limits: CameraCapabilities) throws {
-        guard limits.rawModes.contains(mode) else { throw CaptureError.message("当前主摄不支持所选 RAW 格式。") }
+        guard limits.rawModes.contains(mode) else { throw CaptureError.message("The main camera does not support the selected RAW format.") }
         guard exposure.isFinite, exposure >= limits.minExposure, exposure <= limits.maxExposure,
               iso.isFinite, iso >= limits.minISO, iso <= limits.maxISO,
               focus.isFinite, (0...1).contains(focus), (1...256).contains(frames),
               delay.isFinite, (0...30).contains(delay), gap.isFinite, (0...60).contains(gap),
               ["light", "dark"].contains(kind)
-        else { throw CaptureError.message("参数超出设备支持范围，请重新设置。") }
+        else { throw CaptureError.message("Settings are outside the supported range. Adjust them and try again.") }
     }
 }
 

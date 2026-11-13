@@ -1,5 +1,7 @@
 # Starfield Studio
 
+**2026-11-13: English app update.** Mac and iPhone interfaces are now English. The research workspace adds bounded-memory sigma-clipped fusion and a benchmark preparation report with explicit P0–P3 implementation status. See the [English setup and research workflow](docs/ENGLISH_RESEARCH_WORKFLOW.md).
+
 **2026-11-12 更新：** Canon 明确选择 USB 端口并验证控制权；iPhone 增加握手/独立心跳及照片回执校验；新增实验分组和手机经典方法研究工作台。Mac 与 iOS 均需更新，详见 [更新、连接排错与研究工作流](docs/DEVICE_RESEARCH_UPDATE.md)。
 
 在 Apple Silicon MacBook Pro 上使用的星空采集控制台：Canon EOS R5 Mark II USB 接入、iPhone RAW 无线传输、两路独立实时堆栈，以及可选的家中 RTX 5090 计算连接。

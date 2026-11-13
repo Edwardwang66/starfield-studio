@@ -17,11 +17,11 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 /// never retain a RAW burst in RAM, and never remove the original DNG.
 final class MacSync: ObservableObject {
     static let shared = MacSync()
-    @Published private(set) var status = "尚未配置 Mac 同步"
+    @Published private(set) var status = "Mac sync is not configured"
     @Published private(set) var pendingCount = 0
     @Published private(set) var enabled = false
     @Published private(set) var isUploading = false
-    @Published private(set) var connectionStatus = "尚未验证与 Mac 的连接"
+    @Published private(set) var connectionStatus = "Mac connection not verified"
 
     private let queue = DispatchQueue(label: "StarCapture.mac-sync", qos: .utility)
     private let defaults = UserDefaults.standard
@@ -67,7 +67,7 @@ final class MacSync: ObservableObject {
                 if FileManager.default.fileExists(atPath: self.queueFile.path) {
                     self.state = try JSONDecoder().decode(UploadQueueState.self, from: Data(contentsOf: self.queueFile))
                 }
-                self.publish(self.configured ? "等待同步" : "同步已暂停")
+                self.publish(self.configured ? "Waiting to sync" : "Sync paused")
                 self.pump()
                 let timer = DispatchSource.makeTimerSource(queue: self.queue)
                 timer.schedule(deadline: .now(), repeating: 25)
@@ -77,7 +77,7 @@ final class MacSync: ObservableObject {
             } catch {
                 // Never overwrite an unreadable durable queue with an empty one.
                 self.storageError = error.localizedDescription
-                self.publish("同步队列无法读取；原始照片仍保留。请导出 MacSync 文件夹排查。")
+                self.publish("Could not read the sync queue. Original photos are kept. Export the MacSync folder for troubleshooting.")
             }
         }
     }
@@ -91,7 +91,7 @@ final class MacSync: ObservableObject {
                 let host = try SyncEndpoint.normalize(host)
                 let session = try SyncSession.normalize(session)
                 if !token.isEmpty { try self.saveToken(token, host: host) }
-                guard !enabled || self.readToken(host: host) != nil else { throw CaptureError.message("请填写 Mac 界面提供的配对密钥。") }
+                guard !enabled || self.readToken(host: host) != nil else { throw CaptureError.message("Enter the access token shown on the Mac.") }
                 self.endpoint = host
                 self.sessionID = session
                 self.configured = enabled
@@ -101,7 +101,7 @@ final class MacSync: ObservableObject {
                 DispatchQueue.main.async { self.enabled = enabled }
                 self.retry?.cancel()
                 self.retryDelay = 5
-                self.publish(enabled ? "配置已保存；新照片自动发送" : "同步已暂停；照片继续保存在手机")
+                self.publish(enabled ? "Settings saved · New photos will transfer automatically" : "Sync paused · Photos will still be saved on your phone")
                 self.pump()
                 self.probe()
             } catch { self.publish(error.localizedDescription) }
@@ -115,9 +115,9 @@ final class MacSync: ObservableObject {
             self.retry?.cancel()
             DispatchQueue.main.async {
                 self.enabled = false
-                self.connectionStatus = "同步已暂停；连接心跳已停止"
+                self.connectionStatus = "Sync paused · Connection checks stopped"
             }
-            self.publish("同步已暂停；正在传输的一张会完成")
+            self.publish("Sync paused · The current transfer will finish")
         }
     }
 
@@ -134,13 +134,13 @@ final class MacSync: ObservableObject {
 
     private func probe() {
         guard configured else {
-            DispatchQueue.main.async { self.connectionStatus = "请先保存并启用同步，再测试连接" }
+            DispatchQueue.main.async { self.connectionStatus = "Save and enable sync before testing the connection" }
             return
         }
         guard !probing else { return }
         let target = endpoint, targetSession = sessionID
         guard let token = readToken(host: target), let url = URL(string: target + "/api/iphone/hello") else {
-            DispatchQueue.main.async { self.connectionStatus = "缺少已保存的地址或密钥" }
+            DispatchQueue.main.async { self.connectionStatus = "No saved address or access token" }
             return
         }
         var request = URLRequest(url: url, timeoutInterval: 15)
@@ -157,18 +157,21 @@ final class MacSync: ObservableObject {
                 let reply = data.flatMap { try? JSONDecoder().decode(SyncHello.self, from: $0) }
                 let message: String
                 if code == 200, let reply, reply.ok, reply.service == "Starfield Studio", reply.session_id == targetSession {
-                    let clock = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+                    let formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.timeStyle = .medium
+                    let clock = formatter.string(from: Date())
                     message = reply.active_session == targetSession
-                        ? "Mac 握手成功 · \(clock)；照片接收另行确认"
-                        : "Mac 可达，但手机指向旧会话；请核对 Mac 当前会话 ID"
+                        ? "Mac handshake successful · \(clock); photo receipt is confirmed separately"
+                        : "Mac is reachable, but the phone targets an older session. Check the current Mac session ID."
                 } else if code == 401 {
-                    message = "Mac 可达，但密钥错误；重新复制访问令牌"
+                    message = "Mac is reachable, but the access token is incorrect. Copy it again."
                 } else if code == 409 {
-                    message = "Mac 可达，但会话 ID 不存在；重新复制会话 ID"
+                    message = "Mac is reachable, but the session ID was not found. Copy it again."
                 } else if code == 404 {
-                    message = "Mac 服务版本较旧；请更新 Starfield Studio 后重试"
+                    message = "The Mac service is outdated. Update Starfield Studio and try again."
                 } else {
-                    message = "连接未验证：\(error?.localizedDescription ?? "HTTP \(code) 或响应无效")。检查 Mac 地址、两端网络、本地网络权限和防火墙。"
+                    message = "Connection not verified: \(error?.localizedDescription ?? "HTTP \(code) or invalid response"). Check the Mac address, both network connections, Local Network permission, and firewall."
                 }
                 DispatchQueue.main.async { self.connectionStatus = message }
             }
@@ -180,20 +183,20 @@ final class MacSync: ObservableObject {
     func retargetPending(host: String, token: String, session: String) {
         queue.async {
             guard !self.configured, !self.active else {
-                self.publish("请先暂停同步，并等待当前一张传输结束，再更正目标。")
+                self.publish("Pause sync and wait for the current transfer to finish before changing the destination.")
                 return
             }
             guard self.storageError == nil else {
-                self.publish("同步队列无法读取；请先处理队列文件错误。")
+                self.publish("The sync queue could not be read. Resolve the queue file error first.")
                 return
             }
-            guard !self.state.pending.isEmpty else { self.publish("没有待传照片需要更正"); return }
+            guard !self.state.pending.isEmpty else { self.publish("No pending photos to redirect"); return }
             do {
                 let host = try SyncEndpoint.normalize(host)
                 let session = try SyncSession.normalize(session)
                 let replacement = try self.state.retargetedPending(endpoint: host, sessionID: session)
                 if !token.isEmpty { try self.saveToken(token, host: host) }
-                guard self.readToken(host: host) != nil else { throw CaptureError.message("请填写新目标 Mac 的配对密钥。") }
+                guard self.readToken(host: host) != nil else { throw CaptureError.message("Enter the access token for the new destination Mac.") }
                 let previous = self.state
                 self.state = replacement
                 do { try self.persist() }
@@ -208,10 +211,10 @@ final class MacSync: ObservableObject {
                 DispatchQueue.main.async { self.enabled = true }
                 self.retry?.cancel()
                 self.retryDelay = 5
-                self.publish("待传照片的目标已更正，正在恢复同步")
+                self.publish("Pending destination changed · Resuming sync")
                 self.pump()
             } catch {
-                self.publish("更正未完成，原队列已保留：\(error.localizedDescription)")
+                self.publish("Destination change failed. The original queue is kept: \(error.localizedDescription)")
             }
         }
     }
@@ -226,7 +229,7 @@ final class MacSync: ObservableObject {
     /// Explicit archive recovery covers a crash between saving a DNG and queuing it.
     func enqueueArchive(_ directory: URL) {
         queue.async {
-            guard self.configured else { self.publish("先保存并启用 Mac 同步设置"); return }
+            guard self.configured else { self.publish("Save and enable Mac sync first"); return }
             do {
                 let manifestData = try Data(contentsOf: directory.appendingPathComponent("session.json"))
                 let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any] ?? [:]
@@ -243,23 +246,23 @@ final class MacSync: ObservableObject {
                              captureMetadata: SyncCaptureMetadata.encode(entry, captureID: directory.lastPathComponent))
                 }
                 self.pump()
-            } catch { self.publish("读取拍摄记录失败：\(error.localizedDescription)") }
+            } catch { self.publish("Could not read capture records: \(error.localizedDescription)") }
         }
     }
 
     private func add(file: URL, capturedAt: String, frameType: String, rawMode: String, captureMetadata: String? = nil) {
         guard configured, storageError == nil else { return }
         let root = documents.standardizedFileURL.path + "/"
-        guard file.standardizedFileURL.path.hasPrefix(root) else { publish("仅同步 App 保存的照片"); return }
+        guard file.standardizedFileURL.path.hasPrefix(root) else { publish("Only photos saved by this app can be synced"); return }
         let record = UploadRecord(relativePath: String(file.standardizedFileURL.path.dropFirst(root.count)),
                                   endpoint: endpoint, sessionID: sessionID, capturedAt: capturedAt,
                                   frameType: frameType, rawMode: rawMode, captureMetadata: captureMetadata)
         guard !state.completed.contains(record.key), !state.pending.contains(where: { $0.key == record.key }) else { return }
         state.pending.append(record)
-        do { try persist(); publish("照片已加入同步队列") }
+        do { try persist(); publish("Photo added to the sync queue") }
         catch {
             state.pending.removeLast()
-            publish("无法保存同步队列：\(error.localizedDescription)；可从拍摄文件夹重新同步")
+            publish("Could not save the sync queue: \(error.localizedDescription). You can retry from the capture archive.")
         }
     }
 
@@ -270,9 +273,9 @@ final class MacSync: ObservableObject {
 
     private func pump() {
         guard configured, !active, storageError == nil else { return }
-        guard let item = state.pending.first else { publish("当前没有待传照片；连接状态见握手结果"); return }
+        guard let item = state.pending.first else { publish("No pending photos · See the handshake result for connection status"); return }
         // The saved endpoint/session belongs to this record, not to current UI input.
-        guard let token = readToken(host: item.endpoint) else { publish("待传照片对应 Mac 缺少密钥，请重新配置该地址"); return }
+        guard let token = readToken(host: item.endpoint) else { publish("No access token for a pending photo's destination Mac. Configure that address again."); return }
         let file = documents.appendingPathComponent(item.relativePath)
         do {
             let digest = try sha256(file)
@@ -282,7 +285,7 @@ final class MacSync: ObservableObject {
                                 URLQueryItem(name: "captured_at", value: item.capturedAt),
                                 URLQueryItem(name: "frame_type", value: item.frameType ?? "light"),
                                 URLQueryItem(name: "raw_mode", value: item.rawMode ?? "unknown")]
-            guard let url = parts.url else { throw CaptureError.message("同步地址无效") }
+            guard let url = parts.url else { throw CaptureError.message("Invalid sync address") }
             var request = URLRequest(url: url)
             request.httpMethod = "PUT"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
@@ -290,7 +293,7 @@ final class MacSync: ObservableObject {
             if let metadata = item.captureMetadata { request.setValue(metadata, forHTTPHeaderField: "X-Capture-Metadata") }
             request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
             active = true
-            publish("正在发送 \(file.lastPathComponent)")
+            publish("Sending \(file.lastPathComponent)")
             network.uploadTask(with: request, fromFile: file) { data, response, error in
                 self.queue.async {
                     self.active = false
@@ -303,20 +306,20 @@ final class MacSync: ObservableObject {
                         do {
                             try self.persist()
                             self.retryDelay = 5
-                            self.publish("Mac 已接收 \(file.lastPathComponent)")
+                            self.publish("Mac received \(file.lastPathComponent)")
                             self.pump()
                         } catch {
                             self.state = previous
-                            self.scheduleRetry("确认记录保存失败；将安全重试同一帧")
+                            self.scheduleRetry("Could not save the acknowledgment. The same frame will be retried safely.")
                         }
                     } else {
-                        let detail = error?.localizedDescription ?? "HTTP \(status) 或照片校验回执不匹配；检查密钥、会话 ID，并更新 Mac 服务"
-                        self.scheduleRetry("发送未完成：\(detail)")
+                        let detail = error?.localizedDescription ?? "HTTP \(status) or mismatched photo receipt. Check the access token and session ID, and update the Mac service."
+                        self.scheduleRetry("Transfer incomplete: \(detail)")
                     }
                 }
             }.resume()
         } catch {
-            scheduleRetry("等待重试：\(error.localizedDescription)")
+            scheduleRetry("Waiting to retry: \(error.localizedDescription)")
         }
     }
 
@@ -358,8 +361,8 @@ final class MacSync: ObservableObject {
         if result == errSecItemNotFound {
             query[kSecValueData as String] = Data(value.utf8)
             query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw CaptureError.message("无法保存配对密钥") }
-        } else if result != errSecSuccess { throw CaptureError.message("无法更新配对密钥") }
+            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else { throw CaptureError.message("Could not save the access token") }
+        } else if result != errSecSuccess { throw CaptureError.message("Could not update the access token") }
     }
 
     private func readToken(host: String) -> String? {

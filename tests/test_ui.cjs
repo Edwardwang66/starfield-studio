@@ -2,6 +2,61 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber } = require('../starfield/static/app.js');
 const { pairingAddress } = require('../starfield/static/app.js');
+const { createBenchmarkLoader, benchmarkStatus, studyComparisonFields } = require('../starfield/static/app.js');
+
+test('benchmark requests are explicit and obsolete session results are discarded', async () => {
+  let calls = 0, context = 'session-a', complete;
+  const report = { readiness: 'incomplete', parity: null };
+  const load = createBenchmarkLoader(path => {
+    assert.equal(path, '/api/benchmark');
+    calls++;
+    return new Promise(resolve => { complete = resolve; });
+  }, () => context);
+  assert.equal(calls, 0, 'creating the loader must not fetch or start polling');
+  const obsolete = load();
+  context = 'session-b';
+  complete(report);
+  assert.equal(await obsolete, null);
+  const current = load();
+  complete(report);
+  assert.equal(await current, report);
+  assert.equal(calls, 2);
+});
+
+test('prepared benchmark data is never presented as validated or scored', () => {
+  assert.match(benchmarkStatus({readiness: 'prepared_unvalidated', group_id: 'sky-1'}), /Prepared, not validated.*sky-1.*Not scored/);
+  assert.match(benchmarkStatus({readiness: 'incomplete'}), /Incomplete preparation.*not assigned.*Not scored/);
+});
+
+test('benchmark reply must match requested session even before the next status poll', async () => {
+  const load = createBenchmarkLoader(async path => {
+    assert.equal(path, '/api/benchmark?session_id=session-a');
+    return {session_id:'session-b', group_id:'wrong-group'};
+  }, () => 'unchanged-client-context', () => 'session-a');
+  assert.equal(await load(), null);
+});
+
+test('optional comparison metadata preserves missing values and rejects invalid durations', () => {
+  assert.deepEqual(studyComparisonFields({}), {phone_capture_seconds:null, canon_capture_seconds:null, comparison_grid_id:'', reference_set_id:''});
+  assert.deepEqual(studyComparisonFields({phone_capture_seconds:' 12.5 ', canon_capture_seconds:'86400', comparison_grid_id:' grid-a ', reference_set_id:' ref-b '}), {phone_capture_seconds:12.5, canon_capture_seconds:86400, comparison_grid_id:'grid-a', reference_set_id:'ref-b'});
+  for (const invalid of ['0', '-1', 'NaN', 'Infinity', '86400.1']) {
+    assert.throws(() => studyComparisonFields({phone_capture_seconds:invalid}), /Capture durations/);
+  }
+});
+
+test('delivered desktop UI is English, including dynamic labels and accessibility text', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const filename of ['index.html', 'app.js', 'style.css']) {
+    const source = fs.readFileSync(path.join(__dirname, '../starfield/static', filename), 'utf8');
+    assert.doesNotMatch(source, /\p{Script=Han}/u, `${filename} contains untranslated UI text`);
+    if (filename === 'index.html') assert.match(source, /<html\s+lang="en">/);
+    for (const call of source.matchAll(/\.toLocale(?:Date|Time)String\(([^)]*)\)/g)) {
+      assert.match(call[1], /^'en-US'(?:,|$)/, 'UI dates and times must not inherit the system language');
+    }
+  }
+  assert.equal(describeError(null), 'Request incomplete. Check the session log.');
+});
 
 test('every literal control reference exists exactly once in the delivered HTML', () => {
   const fs = require('node:fs');

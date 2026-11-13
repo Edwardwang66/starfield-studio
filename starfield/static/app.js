@@ -12,7 +12,7 @@ function describeError(payload) {
   if (Array.isArray(detail)) return detail.map(item => item && item.msg ? `${(item.loc || []).join('.')}: ${item.msg}` : String(item)).join('; ');
   if (typeof detail === 'string') return detail;
   if (detail && typeof detail.message === 'string') return detail.message;
-  return detail ? JSON.stringify(detail) : '请求未完成，请查看会话记录。';
+  return detail ? JSON.stringify(detail) : 'Request incomplete. Check the session log.';
 }
 
 function createClient(getToken, fetcher = globalThis.fetch) {
@@ -24,7 +24,7 @@ function createClient(getToken, fetcher = globalThis.fetch) {
     const response = await fetcher(path, { method: options.method || 'GET', headers, body, signal: options.signal, cache: 'no-store', redirect: 'error' });
     if (!response.ok) {
       let detail;
-      try { detail = await response.json(); } catch (_) { detail = `请求失败 (${response.status})`; }
+      try { detail = await response.json(); } catch (_) { detail = `Request failed (${response.status})`; }
       const error = new Error(describeError(detail));
       error.status = response.status;
       throw error;
@@ -57,7 +57,33 @@ function formatMetricNumber(value) {
   return Number.isInteger(value) ? String(value) : value.toFixed(2);
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress };
+function createBenchmarkLoader(request, getContext, getSession = () => '') {
+  return async function loadBenchmark() {
+    const context = getContext();
+    const session = getSession();
+    const report = await request('/api/benchmark' + (session ? '?' + new URLSearchParams({session_id: session}) : ''));
+    return context === getContext() && (!session || report.session_id === session) ? report : null;
+  };
+}
+
+function benchmarkStatus(report) {
+  const readiness = report.readiness === 'prepared_unvalidated' ? 'Prepared, not validated' : 'Incomplete preparation';
+  return `${readiness} · Group: ${report.group_id || 'not assigned'} · Not scored. No measured camera-parity result.`;
+}
+
+function studyComparisonFields(values) {
+  const result = {};
+  for (const key of ['phone_capture_seconds', 'canon_capture_seconds']) {
+    const raw = String(values[key] ?? '').trim();
+    const value = raw ? Number(raw) : null;
+    if (value !== null && (!Number.isFinite(value) || value <= 0 || value > 86400)) throw new Error('Capture durations must be greater than 0 and at most 86400 seconds, or left blank.');
+    result[key] = value;
+  }
+  for (const key of ['comparison_grid_id', 'reference_set_id']) result[key] = String(values[key] ?? '').trim();
+  return result;
+}
+
+if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress, createBenchmarkLoader, benchmarkStatus, studyComparisonFields };
 
 if (typeof document !== 'undefined') {
   (() => {
@@ -74,8 +100,10 @@ if (typeof document !== 'undefined') {
     let sessionsLoadedFor = null;
     let studySession = null, researchKey = '', researchVersion = 0;
     let researchBlobs = [];
+    let benchmarkVersion = 0;
     const previews = { canon: { key: '', url: null, version: 0 }, iphone: { key: '', url: null, version: 0 } };
     const api = createClient(() => token);
+    const loadBenchmark = createBenchmarkLoader(api, () => `${generation}:${benchmarkVersion}:${state && state.session && state.session.id || ''}`, () => state && state.session && state.session.id || '');
 
     function message(text, kind = '') {
       $('notice').textContent = text;
@@ -100,14 +128,14 @@ if (typeof document !== 'undefined') {
     }
 
     function handleError(error) {
-      const text = error.name === 'AbortError' ? '连接超时。请检查 Mac 服务与网络。' : error.message || String(error);
+      const text = error.name === 'AbortError' ? 'Connection timed out. Check the Mac service and network.' : error.message || String(error);
       message(text, 'error');
       if (error.status === 401 || error.status === 403) {
         token = '';
         generation++;
         try { sessionStorage.removeItem(storageKey); } catch (_) { /* Storage optional. */ }
-        connection('需要重新连接', 'error');
-        openAuth('访问令牌无效或已变更。请重新输入。');
+        connection('Reconnect required', 'error');
+        openAuth('The access token is invalid or has changed. Enter it again.');
       }
     }
 
@@ -125,22 +153,22 @@ if (typeof document !== 'undefined') {
     function time(value) {
       if (value === undefined || value === null || value === '') return '—';
       const date = new Date(typeof value === 'number' && value < 1e12 ? value * 1000 : value);
-      return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      return Number.isNaN(date.getTime()) ? '—' : date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
 
-    const statusNames = { processed: '已合成', accepted: '已接收', stacked: '已合成', complete: '已完成', completed: '已完成', queued: '排队中', processing: '处理中', received: '已接收', uploading: '传输中', rejected: '未采用', failed: '失败', error: '异常', calibration: '校准帧', excluded: '未参与合成', idle: '待机', connected: '已连接', capturing: '采集中', disconnected: '未连接', stopped: '已停止', unavailable: '不可用', watching: '监听中', running: '运行中', waiting: '等待连接' };
+    const statusNames = { processed: 'Stacked', accepted: 'Received', stacked: 'Stacked', complete: 'Complete', completed: 'Complete', queued: 'Queued', processing: 'Processing', received: 'Received', uploading: 'Uploading', rejected: 'Rejected', failed: 'Failed', error: 'Error', calibration: 'Calibration', excluded: 'Excluded', idle: 'Idle', connected: 'Connected', capturing: 'Capturing', disconnected: 'Disconnected', stopped: 'Stopped', unavailable: 'Unavailable', watching: 'Watching', running: 'Running', waiting: 'Waiting to connect' };
 
     function renderDevice(device, fallback) {
       const data = state.devices && state.devices[device] || {};
       const label = data.error || data.message || statusNames[data.state] || data.state || fallback;
-      $(device + '-status').textContent = label + (device === 'iphone' && data.last_seen ? ` · 最近传输 ${time(data.last_seen)}` : '');
+      $(device + '-status').textContent = label + (device === 'iphone' && data.last_seen ? ` · Last transfer ${time(data.last_seen)}` : '');
       const verified = device === 'iphone' ? data.state === 'online' : ['ready', 'connected', 'capturing', 'running'].includes(data.state);
       $(device + '-dot').className = `dot ${data.error || data.state === 'error' ? 'error' : verified ? 'connected' : ''}`;
     }
 
     function displayMetrics(metrics) {
-      if (!metrics || typeof metrics !== 'object') return '尚无合成测量';
-      const labels = { stars: '星点', star_count: '星点', detected_stars: '星点', background_rms: '背景 RMS', noise_sigma: '噪声 σ', snr: 'SNR', alignment_rms: '配准 RMS', registration_rms: '配准 RMS', registration_rms_px: '配准误差/px', rejected_frames: '剔除帧', elapsed_seconds: '处理秒', processing_seconds: '处理秒' };
+      if (!metrics || typeof metrics !== 'object') return 'No stack measurements yet';
+      const labels = { stars: 'Stars', star_count: 'Stars', detected_stars: 'Stars', background_rms: 'Background RMS', noise_sigma: 'Noise σ', snr: 'SNR', alignment_rms: 'Alignment RMS', registration_rms: 'Alignment RMS', registration_rms_px: 'Alignment error/px', rejected_frames: 'Rejected frames', elapsed_seconds: 'Processing s', processing_seconds: 'Processing s' };
       const values = [];
       for (const [key, label] of Object.entries(labels)) {
         const value = metrics[key];
@@ -148,7 +176,7 @@ if (typeof document !== 'undefined') {
       }
       const dimensions = metrics.output_height_width;
       const resolution = Array.isArray(dimensions) && dimensions.length === 2 ? [`${dimensions[1]} × ${dimensions[0]} px`] : [];
-      return values.length || resolution.length ? values.slice(0, 3).concat(resolution).join(' · ') : '已生成预览；详细测量见导出记录';
+      return values.length || resolution.length ? values.slice(0, 3).concat(resolution).join(' · ') : 'Preview ready; export the manifest for detailed measurements';
     }
 
     async function renderPreview(device, stack) {
@@ -178,7 +206,7 @@ if (typeof document !== 'undefined') {
       } catch (error) {
         if (version !== item.version) return;
         item.key = ''; // Retry on the next state poll.
-        $(device + '-metrics').textContent = `预览暂不可用：${error.message}`;
+        $(device + '-metrics').textContent = `Preview unavailable: ${error.message}`;
         if (error.status === 401 || error.status === 403) handleError(error);
       }
     }
@@ -187,7 +215,7 @@ if (typeof document !== 'undefined') {
       const rows = document.createDocumentFragment();
       for (const frame of frames.slice(-50).reverse()) {
         const row = document.createElement('tr');
-        const values = [frame.filename || frame.id || '图像', frame.device === 'canon' ? 'Canon' : frame.device === 'iphone' ? 'iPhone' : frame.device || '—', statusNames[frame.status] || frame.status || '—', time(frame.received_at)];
+        const values = [frame.filename || frame.id || 'Image', frame.device === 'canon' ? 'Canon' : frame.device === 'iphone' ? 'iPhone' : frame.device || '—', statusNames[frame.status] || frame.status || '—', time(frame.received_at)];
         values.forEach((value, index) => {
           const cell = document.createElement('td');
           cell.textContent = value;
@@ -205,10 +233,10 @@ if (typeof document !== 'undefined') {
       }
       if (!frames.length) {
         const row = document.createElement('tr'); const cell = document.createElement('td');
-        cell.colSpan = 4; cell.className = 'table-empty'; cell.textContent = '没有收到文件'; row.append(cell); rows.append(row);
+        cell.colSpan = 4; cell.className = 'table-empty'; cell.textContent = 'No files received'; row.append(cell); rows.append(row);
       }
       $('frame-list').replaceChildren(rows);
-      $('transfer-count').textContent = frames.length > 50 ? '显示最近 50 张' : `${frames.length} 条记录`;
+      $('transfer-count').textContent = frames.length > 50 ? 'Showing latest 50 images' : `${frames.length} records`;
     }
 
     function renderLogs(logs) {
@@ -220,7 +248,7 @@ if (typeof document !== 'undefined') {
         const content = document.createElement('span'); content.textContent = log.message || '';
         li.append(timestamp, content); entries.append(li);
       }
-      if (!logs.length) { const li = document.createElement('li'); li.className = 'log-empty'; li.textContent = '当前会话尚无事件。'; entries.append(li); }
+      if (!logs.length) { const li = document.createElement('li'); li.className = 'log-empty'; li.textContent = 'No events in this session yet.'; entries.append(li); }
       $('logs').replaceChildren(entries);
     }
 
@@ -229,24 +257,24 @@ if (typeof document !== 'undefined') {
       const mode = $('pair-mode').value;
       $('pair-usb-panel').hidden = mode !== 'usb';
       $('pair-host').value = pairingAddress(mode, urls, $('usb-interface').value, location.origin);
-      $('pair-host').placeholder = mode === 'usb' ? '检测 USB 后选择地址' : '请在 Mac 网络设置查看局域网地址';
+      $('pair-host').placeholder = mode === 'usb' ? 'Detect USB, then select an address' : 'Find the LAN address in Mac network settings';
       $('pair-session').value = state && state.session && state.session.id || '';
     }
 
     async function detectUSB() {
       $('detect-usb').disabled = true;
-      $('usb-interface').replaceChildren(new Option('正在检测…', ''));
-      $('usb-status').textContent = '正在读取 Mac USB 网络…';
+      $('usb-interface').replaceChildren(new Option('Detecting…', ''));
+      $('usb-status').textContent = 'Reading Mac USB network details…';
       updatePairing();
       try {
         const result = await api('/api/iphone/usb');
         const choices = result.candidates || [];
-        $('usb-interface').replaceChildren(new Option(choices.length ? '请选择对应的 USB 地址' : '没有可用 USB 地址', ''));
+        $('usb-interface').replaceChildren(new Option(choices.length ? 'Select the USB address' : 'No USB address available', ''));
         for (const item of choices) $('usb-interface').add(new Option(`${item.interface} · ${item.address}`, item.url));
         if (choices.length === 1) $('usb-interface').value = choices[0].url;
-        $('usb-status').textContent = result.message || '检测完成；请试拍确认传输。';
+        $('usb-status').textContent = result.message || 'Detection complete. Take a test photo to verify transfer.';
       } catch (error) {
-        $('usb-interface').replaceChildren(new Option('检测失败', ''));
+        $('usb-interface').replaceChildren(new Option('Detection failed', ''));
         $('usb-status').textContent = error.message;
         if (error.status === 401) handleError(error);
       } finally { $('detect-usb').disabled = false; updatePairing(); }
@@ -263,7 +291,7 @@ if (typeof document !== 'undefined') {
           const option = document.createElement('option');
           option.value = session.id;
           const date = session.created_at ? new Date(session.created_at) : null;
-          option.textContent = (session.name || session.id) + (date && !Number.isNaN(date.getTime()) ? ` · ${date.toLocaleDateString()}` : '');
+          option.textContent = (session.name || session.id) + (date && !Number.isNaN(date.getTime()) ? ` · ${date.toLocaleDateString('en-US')}` : '');
           option.selected = session.id === currentId;
           choices.append(option);
         }
@@ -282,6 +310,83 @@ if (typeof document !== 'undefined') {
       setTimeout(() => URL.revokeObjectURL(url), 2000);
     }
 
+    function resetBenchmark() {
+      benchmarkVersion++;
+      $('benchmark-results').replaceChildren();
+      $('benchmark-status').textContent = 'Not checked for this session. Save study labels, then select Refresh.';
+    }
+
+    function renderBenchmark(report) {
+      $('benchmark-status').textContent = benchmarkStatus(report);
+      const target = $('benchmark-results'); target.replaceChildren();
+      const addText = (tag, text, className = '') => {
+        const element = document.createElement(tag); element.textContent = text;
+        element.className = className; target.append(element); return element;
+      };
+      const addList = (heading, items) => {
+        if (!items.length) return;
+        addText('h3', heading);
+        const list = document.createElement('ul');
+        for (const text of items) { const item = document.createElement('li'); item.textContent = text; list.append(item); }
+        target.append(list);
+      };
+      addList('Missing requirements', report.blockers || []);
+      addList('Review before evaluation', report.warnings || []);
+      if ((report.reference_overlap_sha256 || []).length) addText('p', `${report.reference_overlap_sha256.length} overlapping file checksums found in reference data. Review the JSON report before evaluation.`, 'error');
+      addText('h3', 'Capture arms');
+      const table = document.createElement('table'), header = document.createElement('tr');
+      for (const label of ['Arm', 'Data inventory', 'Listed files', 'Sessions and comparison metadata']) {
+        const th = document.createElement('th'); th.textContent = label; header.append(th);
+      }
+      table.append(header);
+      for (const arm of report.arms || []) {
+        const row = document.createElement('tr');
+        const details = (arm.sessions || []).map(session => `${session.name || session.id} (${session.id}): ${session.frame_count} listed files; live preview accepted ${session.preview_accepted_files ?? 'unknown'}, rejected/failed ${session.preview_rejected_files ?? 'unknown'}, pending ${session.preview_pending_files ?? 'unknown'}; reported duration ${session.capture_seconds == null ? 'not recorded' : session.capture_seconds + ' s'}; grid ${session.comparison_grid_id || 'not assigned'}; reference ${session.reference_set_id || 'not assigned'}`).join('\n');
+        for (const value of [arm.label || arm.id, arm.available ? 'Data present; validation required' : 'Missing data', arm.frame_count ?? 0, details || 'No matching sessions']) {
+          const cell = document.createElement('td'); cell.textContent = String(value); row.append(cell);
+        }
+        table.append(row);
+      }
+      const wrapper = document.createElement('div'); wrapper.className = 'table-wrap'; wrapper.append(table); target.append(wrapper);
+      const protocol = report.protocol || {};
+      const textValue = value => typeof value === 'string' ? value : JSON.stringify(value);
+      for (const [key, label] of [['source', 'Protocol source'], ['runtime', 'Runtime'], ['task', 'Evaluation task']]) {
+        if (protocol[key]) addText('p', `${label}: ${textValue(protocol[key])}`, 'hint');
+      }
+      addText('h3', 'P0–P3 implementation readiness');
+      const pipelines = protocol.pipelines || [];
+      for (const id of ['P0', 'P1', 'P2', 'P3']) {
+        const pipeline = pipelines.find(item => String(item.id).toUpperCase() === id);
+        const title = pipeline ? `${id} · ${pipeline.label}` : id;
+        const status = pipeline ? String(pipeline.status || 'not reported').replaceAll('_', ' ') : 'not reported';
+        addText('p', `${title} — ${status}. ${pipeline && pipeline.detail || 'Readiness details are not available.'}`);
+      }
+      if ((protocol.metrics || []).length) addText('p', `Planned metrics (not measured): ${protocol.metrics.map(textValue).join('; ')}`, 'hint');
+    }
+
+    async function refreshBenchmark(exportReport = false) {
+      if ($('benchmark-refresh').disabled || $('benchmark-export').disabled) return;
+      if (!state || !state.session || !state.session.id) { message('Connect to a capture session first.', 'error'); return; }
+      $('benchmark-refresh').disabled = true; $('benchmark-export').disabled = true;
+      const version = benchmarkVersion;
+      $('benchmark-status').textContent = 'Checking saved capture data and implementation readiness…';
+      try {
+        const report = await loadBenchmark();
+        if (!report) {
+          if (version === benchmarkVersion) $('benchmark-status').textContent = 'Connection changed during the check. Select Refresh to try again.';
+          return;
+        }
+        renderBenchmark(report);
+        if (exportReport) saveBlob(new Blob([JSON.stringify(report, null, 2)], {type: 'application/json'}), 'benchmark-preparation.json');
+      } catch (error) {
+        if (version === benchmarkVersion) {
+          $('benchmark-results').replaceChildren();
+          $('benchmark-status').textContent = 'Preparation check failed. Select Refresh to try again.';
+          handleError(error);
+        }
+      } finally { $('benchmark-refresh').disabled = false; $('benchmark-export').disabled = false; }
+    }
+
     async function renderResearch(run, sessionId) {
       $('research-run').disabled = Boolean(run.running);
       const key = `${sessionId}:${run.id || ''}:${run.state}`;
@@ -291,25 +396,33 @@ if (typeof document !== 'undefined') {
       for (const url of researchBlobs) URL.revokeObjectURL(url);
       researchBlobs = [];
       const target = $('research-results'); target.replaceChildren();
-      const suffix = 'CNN / U-Net / GraXpert 尚未接入；无参考目录，暂不报告召回率或相机追平结论。';
-      $('research-status').textContent = run.error || (run.running ? '正在从手机原始帧生成共同堆栈与经典方法对比…' : suffix);
+      const suffix = 'CNN / U-Net / GraXpert are not integrated. Without a reference catalog, recall and camera-parity claims are not reported.';
+      $('research-status').textContent = run.error || (run.running ? 'Building a shared stack and comparing classical methods from phone originals…' : suffix);
       const result = run.result;
       if (!result) return;
-      $('research-status').textContent = `使用 ${result.frames_used} 帧，拒绝 ${(result.rejected || []).length} 帧，用时 ${Number(result.elapsed_seconds).toFixed(1)} 秒。${suffix}`;
+      $('research-status').textContent = `Used ${result.frames_used} frames, rejected ${(result.rejected || []).length}; ${Number(result.elapsed_seconds).toFixed(1)} s elapsed. ${suffix}`;
+      if (result.noise_comparison) {
+        const diagnostic = result.noise_comparison, note = document.createElement('p');
+        note.className = 'hint';
+        const threshold = Number.isFinite(diagnostic.clip_sigma) ? `${formatMetricNumber(diagnostic.clip_sigma)} σ` : 'not reported';
+        const rejected = Number.isFinite(diagnostic.rejected_sample_fraction) ? `${formatMetricNumber(diagnostic.rejected_sample_fraction * 100)}%` : 'not reported';
+        note.textContent = diagnostic.status === 'available' ? `Fusion diagnostic: sigma-clipped comparison available; threshold ${threshold}, rejected samples ${rejected}. This is a fusion diagnostic, not a star-recovery score.` : `Fusion diagnostic unavailable: ${diagnostic.reason || 'insufficient comparison data'}. No star-recovery score is reported.`;
+        target.append(note);
+      }
       const table = document.createElement('table');
       const header = document.createElement('tr');
-      for (const label of ['背景模型', '留出背景 RMSE ↓', '高频 MAD（非恢复分数）', '候选星对比度变化中位数 %']) { const th = document.createElement('th'); th.textContent = label; header.append(th); }
+      for (const label of ['Background model', 'Held-out background RMSE ↓', 'High-pass MAD (not a recovery score)', 'Median candidate-star contrast change %']) { const th = document.createElement('th'); th.textContent = label; header.append(th); }
       table.append(header);
       for (const row of result.background_metrics || []) {
         const tr = document.createElement('tr');
         for (const value of [row.method, row.heldout_rmse, row.highpass_mad, row.candidate_contrast_median_change_pct]) {
-          const td = document.createElement('td'); td.textContent = typeof value === 'number' ? formatMetricNumber(value) : value ?? '不可用'; tr.append(td);
+          const td = document.createElement('td'); td.textContent = typeof value === 'number' ? formatMetricNumber(value) : value ?? 'Unavailable'; tr.append(td);
         }
         table.append(tr);
       }
       const wrapper = document.createElement('div'); wrapper.className = 'table-wrap'; wrapper.append(table); target.append(wrapper);
       const gallery = document.createElement('div'); gallery.className = 'research-gallery'; target.append(gallery);
-      const labels = {'none-no-deblur.png': '常量天空扣除 · 不去模糊', 'plane-no-deblur.png': '平面天空 · 不去模糊', 'quadratic-no-deblur.png': '二次多项式天空 · 不去模糊', 'rbf-no-deblur.png': '平滑 RBF 天空 · 不去模糊', 'quadratic-rl-h0.png': '二次天空 + 背景感知 RL + h₀'};
+      const labels = {'none-no-deblur.png': 'Constant sky subtraction · No deblurring', 'plane-no-deblur.png': 'Planar sky · No deblurring', 'quadratic-no-deblur.png': 'Quadratic sky · No deblurring', 'rbf-no-deblur.png': 'Smooth RBF sky · No deblurring', 'quadratic-rl-h0.png': 'Quadratic sky + background-aware RL + h₀', 'noise-clipped-no-deblur.png': 'Sigma-clipped fusion · Same quadratic sky'};
       for (const path of result.preview_urls || []) {
         const figure = document.createElement('figure'), img = document.createElement('img'), caption = document.createElement('figcaption');
         const name = path.split('/').pop(); img.alt = labels[name] || name; caption.textContent = img.alt;
@@ -318,7 +431,7 @@ if (typeof document !== 'undefined') {
           const blob = await api(safeAssetUrl(path, location.origin), {responseType: 'blob'});
           if (version !== researchVersion) return;
           const url = URL.createObjectURL(blob); researchBlobs.push(url); img.src = url;
-        } catch (error) { if (version === researchVersion) caption.textContent += ` · 加载失败：${error.message}`; }
+        } catch (error) { if (version === researchVersion) caption.textContent += ` · Load failed: ${error.message}`; }
       }
       if (version !== researchVersion) return;
       const downloads = document.createElement('div'); downloads.className = 'research-downloads';
@@ -334,33 +447,34 @@ if (typeof document !== 'undefined') {
       target.append(downloads);
       if (result.rl_contrast_diagnostic) {
         const metrics = result.rl_contrast_diagnostic, note = document.createElement('p');
-        const number = value => typeof value === 'number' ? formatMetricNumber(value) + '%' : '不可用';
+        const number = value => typeof value === 'number' ? formatMetricNumber(value) + '%' : 'Unavailable';
         note.className = 'hint';
-        note.textContent = `RL 候选星局部孔径对比度变化：中位数 ${number(metrics.median_change_pct)}，绝对变化 P95 ${number(metrics.abs_p95_change_pct)}。这不是恢复率或已标定通量，h₀ 卷积也会影响孔径内能量。`;
+        note.textContent = `RL candidate-star local aperture contrast change: median ${number(metrics.median_change_pct)}, absolute change P95 ${number(metrics.abs_p95_change_pct)}. This is not a recovery rate or calibrated flux; h₀ convolution also affects energy within the aperture.`;
         target.append(note);
       }
-      if ((result.rejected || []).length) { const note = document.createElement('p'); note.textContent = '拒绝记录：' + result.rejected.map(f => `${f.file}: ${f.reason}`).join('；'); target.append(note); }
+      if ((result.rejected || []).length) { const note = document.createElement('p'); note.textContent = 'Rejected frames: ' + result.rejected.map(f => `${f.file}: ${f.reason}`).join('; '); target.append(note); }
     }
 
     function render(next) {
       state = next;
       const session = state.session || {};
-      $('session-name').textContent = session.name || '未命名会话';
-      $('session-id').textContent = session.id || '尚未建立会话';
+      $('session-name').textContent = session.name || 'Untitled session';
+      $('session-id').textContent = session.id || 'No active session';
       if (session.id && sessionsLoadedFor !== session.id) void loadSessions(session.id);
-      renderDevice('canon', '等待检测 USB 相机');
-      renderDevice('iphone', '等待手机传入第一张图像');
+      renderDevice('canon', 'Waiting for USB camera detection');
+      renderDevice('iphone', 'Waiting for the first phone image');
       const canon = state.devices && state.devices.canon || {};
       const ports = (canon.devices || []).filter(device => device.canon);
       const oldPort = $('canon-port').value;
       const signature = ports.map(device => device.port + device.model).join('|');
       if ($('canon-port').dataset.signature !== signature) {
         $('canon-port').dataset.signature = signature;
-        $('canon-port').replaceChildren(new Option('自动选择唯一 Canon', ''));
+        $('canon-port').replaceChildren(new Option('Auto-select sole Canon', ''));
         for (const device of ports) $('canon-port').add(new Option(`${device.model} · ${device.port}`, device.port));
         $('canon-port').value = ports.some(d => d.port === oldPort) ? oldPort : canon.selected_port || '';
       }
       if (studySession !== session.id) {
+        resetBenchmark();
         studySession = session.id;
         const study = session.study || {};
         $('study-group').value = study.group_id || '';
@@ -369,30 +483,31 @@ if (typeof document !== 'undefined') {
           control.value = study[key] || control.options[0].value;
         }
         $('study-notes').value = study.notes || '';
+        for (const key of ['phone_capture_seconds', 'canon_capture_seconds', 'comparison_grid_id', 'reference_set_id']) $('study-' + key).value = study[key] ?? '';
       }
       void renderResearch(state.research || {}, session.id);
       const watcher = state.devices && state.devices.watcher || {};
       const watchPath = watcher.path || watcher.directory;
-      $('watch-status').textContent = watcher.error || (watchPath ? `${statusNames[watcher.state] || watcher.state || '目录'} · ${watchPath}` : '尚未监听文件夹');
+      $('watch-status').textContent = watcher.error || (watchPath ? `${statusNames[watcher.state] || watcher.state || 'Folder'} · ${watchPath}` : 'No folder being watched');
       const frames = Array.isArray(state.frames) ? state.frames : [];
       const summary = summarizeFrames(frames);
       $('metric-total').textContent = state.total_frames !== undefined ? state.total_frames : summary.total;
       $('metric-pending').textContent = state.pending_frames !== undefined ? state.pending_frames : summary.pending;
       $('metric-failed').textContent = state.failed_frames !== undefined ? state.failed_frames : summary.failed;
       const remote = state.remote || {};
-      $('compute-mode').textContent = remote.configured ? '远程工作站' : '本机处理';
+      $('compute-mode').textContent = remote.configured ? 'Remote workstation' : 'Local processing';
       const maxSide = state.limits && state.limits.working_max_side;
-      $('compute-detail').textContent = remote.configured ? remote.error || remote.message || '故障暂停处理；恢复后重试' : maxSide ? `CPU · 工作图长边上限 ${maxSide} px` : 'CPU · 无需网络即可合成';
+      $('compute-detail').textContent = remote.configured ? remote.error || remote.message || 'Processing paused on failure; retry after reconnecting' : maxSide ? `CPU · Working long edge up to ${maxSide} px` : 'CPU · Offline stacking available';
       for (const device of ['canon', 'iphone']) {
         const stack = state.stacks && state.stacks[device] || {};
-        $(device + '-count').textContent = `${Number(stack.count) || 0} 帧`;
+        $(device + '-count').textContent = `${Number(stack.count) || 0} frames`;
         $(device + '-metrics').textContent = stack.error || displayMetrics(stack.metrics);
         document.querySelector(`[data-download="${device}:linear"]`).disabled = !stack.linear_url;
         document.querySelector(`[data-download="${device}:preview"]`).disabled = !stack.preview_url;
         void renderPreview(device, stack);
       }
       renderFrames(frames); renderLogs(Array.isArray(state.logs) ? state.logs : []); updatePairing();
-      $('last-refresh').textContent = `更新于 ${time(Date.now())}`;
+      $('last-refresh').textContent = `Updated ${time(Date.now())}`;
     }
 
     async function poll() {
@@ -405,12 +520,12 @@ if (typeof document !== 'undefined') {
       try {
         const next = await api('/api/state', { signal: controller.signal });
         if (current !== generation) return;
-        render(next); connection('工作台在线', 'connected');
+        render(next); connection('Workspace online', 'connected');
         if ($('notice').classList.contains('stale')) message('');
       } catch (error) {
         if (current !== generation) return;
         if (error.status === 401 || error.status === 403) handleError(error);
-        else { connection('连接中断', 'error'); message('暂时无法连接 Mac 服务。当前预览为上次收到的结果，将自动重连。', 'stale'); }
+        else { connection('Connection lost', 'error'); message('Cannot reach the Mac service. Showing the last received previews. Reconnecting automatically.', 'stale'); }
       } finally {
         clearTimeout(timeout); polling = false;
         if (token) { pollTimer = setTimeout(poll, pollAgain ? 0 : 2000); pollAgain = false; }
@@ -431,9 +546,9 @@ if (typeof document !== 'undefined') {
         generation++; token = proposed;
         try { sessionStorage.setItem(storageKey, token); } catch (_) { /* Continue without persistent tab storage. */ }
         $('token-input').value = ''; $('auth-modal').hidden = true;
-        render(next); connection('工作台在线', 'connected'); message('');
+        render(next); connection('Workspace online', 'connected'); message('');
         void poll();
-      } catch (error) { $('auth-error').textContent = error.name === 'AbortError' ? '服务连接超时，请检查启动窗口。' : error.message; }
+      } catch (error) { $('auth-error').textContent = error.name === 'AbortError' ? 'Service connection timed out. Check the launch window.' : error.message; }
       finally { clearTimeout(timeout); button.disabled = false; }
     });
 
@@ -441,30 +556,30 @@ if (typeof document !== 'undefined') {
     $('close-auth').addEventListener('click', () => { if (token) { $('auth-modal').hidden = true; $('lock-button').focus(); void poll(); } });
     $('session-form').addEventListener('submit', event => {
       event.preventDefault();
-      void action(event.currentTarget.querySelector('button'), () => api('/api/session', { method: 'POST', json: { name: $('new-session-name').value.trim() } }), '已建立新会话。请在手机同步设置中更新会话 ID。');
+      void action(event.currentTarget.querySelector('button'), () => api('/api/session', { method: 'POST', json: { name: $('new-session-name').value.trim() } }), 'New session created. Update the session ID in the phone sync settings.');
     });
     $('session-open-form').addEventListener('submit', event => {
       event.preventDefault();
       const id = $('session-select').value;
       if (!id) return;
-      void action(event.currentTarget.querySelector('button'), () => api('/api/session/open', { method: 'POST', json: { id } }), '已打开所选会话；已有图像将重新合成。请核对手机会话 ID。');
+      void action(event.currentTarget.querySelector('button'), () => api('/api/session/open', { method: 'POST', json: { id } }), 'Session opened. Saved images will be restacked. Check the session ID on your phone.');
     });
     $('detect-button').addEventListener('click', event => {
       void action(event.currentTarget, async () => {
         const port = $('canon-port').value;
         const result = await api('/api/canon/detect' + (port ? '?' + new URLSearchParams({port}) : ''));
         const cameras = Array.isArray(result.cameras) ? result.cameras : [];
-        message(result.status && result.status.message || `检测到 ${cameras.length} 个 USB 设备。请查看 Canon 控制状态。`);
+        message(result.status && result.status.message || `Detected ${cameras.length} USB devices. Check the Canon device status.`);
       });
     });
     $('canon-form').addEventListener('submit', event => {
       event.preventDefault();
-      void action($('capture-button'), () => api('/api/canon/start', { method: 'POST', json: { frames: Number($('canon-frames').value), interval_seconds: Number($('canon-interval').value), port: $('canon-port').value || null } }), '已请求开始相机采集，实际状态见设备和会话记录。');
+      void action($('capture-button'), () => api('/api/canon/start', { method: 'POST', json: { frames: Number($('canon-frames').value), interval_seconds: Number($('canon-interval').value), port: $('canon-port').value || null } }), 'Capture requested. Check device status and the session log for progress.');
     });
-    $('stop-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/canon/stop', { method: 'POST', json: {} }), '已请求停止相机采集。'));
+    $('stop-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/canon/stop', { method: 'POST', json: {} }), 'Camera stop requested.'));
     $('diagnostic-button').addEventListener('click', event => void action(event.currentTarget, async () => {
       $('diagnostic-result').hidden = false;
-      $('diagnostic-result').textContent = '正在检查驱动和 Mac USB 枚举，最多约 20 秒…';
+      $('diagnostic-result').textContent = 'Checking drivers and Mac USB devices. This may take about 20 seconds…';
       const report = await api('/api/diagnostics');
       const text = JSON.stringify(report, null, 2);
       $('diagnostic-result').textContent = text;
@@ -473,33 +588,40 @@ if (typeof document !== 'undefined') {
     $('manifest-button').addEventListener('click', event => void action(event.currentTarget, async () => {
       saveBlob(await api('/api/session/manifest', {responseType: 'blob'}), 'session-manifest.json');
     }));
+    $('benchmark-refresh').addEventListener('click', () => void refreshBenchmark());
+    $('benchmark-export').addEventListener('click', () => void refreshBenchmark(true));
     $('study-form').addEventListener('submit', event => {
       event.preventDefault();
       const json = {group_id: $('study-group').value.trim(), notes: $('study-notes').value.trim()};
       for (const key of ['split', 'artifact', 'focus', 'phone_role', 'canon_role']) json[key] = $('study-' + key).value;
-      void action(event.currentTarget.querySelector('button'), () => api('/api/study', {method: 'PUT', json}), '实验标签已保存。');
+      try {
+        const values = {};
+        for (const key of ['phone_capture_seconds', 'canon_capture_seconds', 'comparison_grid_id', 'reference_set_id']) values[key] = $('study-' + key).value;
+        Object.assign(json, studyComparisonFields(values));
+      } catch (error) { handleError(error); return; }
+      void action(event.currentTarget.querySelector('button'), async () => { await api('/api/study', {method: 'PUT', json}); resetBenchmark(); }, 'Study labels saved.');
     });
     $('research-form').addEventListener('submit', event => {
       event.preventDefault();
       void action($('research-run'), () => api('/api/research/run', {method: 'POST', json: {
         max_side: Number($('research-side').value), iterations: Number($('research-iterations').value),
-        psf_sigma: Number($('research-psf').value), h0_sigma: Number($('research-h0').value)
-      }}), '研究任务已提交。结束后显示共同拉伸对比图和导出文件。');
+        psf_sigma: Number($('research-psf').value), h0_sigma: Number($('research-h0').value), clip_sigma: Number($('research-clip').value)
+      }}), 'Research run submitted. Previews with a shared stretch and downloads will appear when complete.');
     });
     $('watch-form').addEventListener('submit', event => {
       event.preventDefault();
-      void action(event.currentTarget.querySelector('button'), () => api('/api/watch/start', { method: 'POST', json: { path: $('watch-path').value.trim(), device: $('watch-device').value } }), '已请求开始文件夹同步。');
+      void action(event.currentTarget.querySelector('button'), () => api('/api/watch/start', { method: 'POST', json: { path: $('watch-path').value.trim(), device: $('watch-device').value } }), 'Folder sync requested.');
     });
-    $('watch-stop').addEventListener('click', event => void action(event.currentTarget, () => api('/api/watch/stop', { method: 'POST', json: {} }), '文件夹同步已停止。'));
-    $('demo-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/demo', { method: 'POST', json: {} }), '模拟星场已提交。模拟图像仅用于验证传输与合成流程。'));
+    $('watch-stop').addEventListener('click', event => void action(event.currentTarget, () => api('/api/watch/stop', { method: 'POST', json: {} }), 'Folder sync stopped.'));
+    $('demo-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/demo', { method: 'POST', json: {} }), 'Simulated starfield submitted. Simulated images test only the transfer and stacking workflow.'));
     for (const button of document.querySelectorAll('[data-reset]')) button.addEventListener('click', event => {
       const device = button.dataset.reset;
-      if (!confirm(`重置 ${device === 'canon' ? 'Canon' : 'iPhone'} 的实时合成？原始文件会保留。`)) return;
-      void action(event.currentTarget, () => api('/api/reset', { method: 'POST', json: { device } }), '实时合成已重置，原始文件保留。');
+      if (!confirm(`Reset the ${device === 'canon' ? 'Canon' : 'iPhone'} live stack? Original files will be preserved.`)) return;
+      void action(event.currentTarget, () => api('/api/reset', { method: 'POST', json: { device } }), 'Live stack reset. Original files preserved.');
     });
 
     for (const button of document.querySelectorAll('[data-retry]')) button.addEventListener('click', event => {
-      void action(event.currentTarget, () => api('/api/retry', { method: 'POST', json: { device: button.dataset.retry } }), '已请求重新处理失败帧，结果见传输列表。');
+      void action(event.currentTarget, () => api('/api/retry', { method: 'POST', json: { device: button.dataset.retry } }), 'Retry requested for failed frames. Check the transfer list for results.');
     });
 
     for (const button of document.querySelectorAll('[data-download]')) button.addEventListener('click', event => {
@@ -538,22 +660,22 @@ if (typeof document !== 'undefined') {
       }
     });
     async function copy(value, label) {
-      try { await navigator.clipboard.writeText(value); message(`${label}已复制。`); }
-      catch (_) { message('浏览器不允许复制。请在 Mac 上通过 localhost 打开工作台后重试。', 'error'); }
+      try { await navigator.clipboard.writeText(value); message(`${label} copied.`); }
+      catch (_) { message('Clipboard access was blocked. Open the workspace using localhost on your Mac and try again.', 'error'); }
     }
-    $('copy-session').addEventListener('click', () => void copy($('pair-session').value, '会话 ID'));
-    $('copy-token').addEventListener('click', () => void copy(token, '访问令牌'));
+    $('copy-session').addEventListener('click', () => void copy($('pair-session').value, 'Session ID'));
+    $('copy-token').addEventListener('click', () => void copy(token, 'Access token'));
 
-    $('upload-files').addEventListener('change', () => { droppedFiles = null; $('upload-progress').textContent = `已选择 ${$('upload-files').files.length} 个文件`; });
+    $('upload-files').addEventListener('change', () => { droppedFiles = null; $('upload-progress').textContent = `${$('upload-files').files.length} files selected`; });
     for (const name of ['dragenter', 'dragover']) $('upload-form').addEventListener(name, event => { event.preventDefault(); $('upload-form').classList.add('drag-over'); });
     for (const name of ['dragleave', 'drop']) $('upload-form').addEventListener(name, event => { event.preventDefault(); $('upload-form').classList.remove('drag-over'); });
-    $('upload-form').addEventListener('drop', event => { droppedFiles = Array.from(event.dataTransfer.files); $('upload-files').value = ''; $('upload-progress').textContent = `已选择 ${droppedFiles.length} 个文件，点击导入开始传输`; });
+    $('upload-form').addEventListener('drop', event => { droppedFiles = Array.from(event.dataTransfer.files); $('upload-files').value = ''; $('upload-progress').textContent = `${droppedFiles.length} files selected. Select Import to start transferring.`; });
     $('upload-form').addEventListener('submit', async event => {
       event.preventDefault();
       const files = droppedFiles || Array.from($('upload-files').files);
-      if (!files.length) { message('请先选择要导入的图像。', 'error'); return; }
-      if (!state || !state.session || !state.session.id) { message('请先连接并建立拍摄会话。', 'error'); return; }
-      if (!globalThis.crypto || !crypto.subtle) { message('浏览器需要安全环境来校验文件。请在 Mac 上通过 http://localhost:8765 打开工作台。', 'error'); return; }
+      if (!files.length) { message('Choose images to import first.', 'error'); return; }
+      if (!state || !state.session || !state.session.id) { message('Connect and create a capture session first.', 'error'); return; }
+      if (!globalThis.crypto || !crypto.subtle) { message('File verification requires a secure browser context. Open http://localhost:8765 on your Mac.', 'error'); return; }
       const button = $('upload-button'); if (button.disabled) return;
       const session = state.session.id;
       const device = $('upload-device').value;
@@ -562,11 +684,11 @@ if (typeof document !== 'undefined') {
       try {
         for (let index = 0; index < files.length; index++) {
           const file = files[index];
-          $('upload-progress').textContent = `正在校验并传输 ${index + 1} / ${files.length} · ${file.name}`;
+          $('upload-progress').textContent = `Verifying and uploading ${index + 1} / ${files.length} · ${file.name}`;
           try {
-            if (state.session.id !== session) throw new Error('会话已变更。请在当前会话重新导入余下文件。');
+            if (state.session.id !== session) throw new Error('The session changed. Import the remaining files into the current session.');
             const maxBytes = state.limits && state.limits.max_upload_bytes;
-            if (maxBytes && file.size > maxBytes) throw new Error(`文件超过服务上传上限 ${Math.round(maxBytes / 1024 / 1024)} MB。`);
+            if (maxBytes && file.size > maxBytes) throw new Error(`File exceeds the server upload limit of ${Math.round(maxBytes / 1024 / 1024)} MB.`);
             const bytes = await file.arrayBuffer();
             const digest = await crypto.subtle.digest('SHA-256', bytes);
             const sha = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
@@ -576,13 +698,13 @@ if (typeof document !== 'undefined') {
             done++;
             void poll();
           } catch (error) {
-            failed++; handleError(new Error(`${file.name}：${error.message}`));
+            failed++; handleError(new Error(`${file.name}: ${error.message}`));
             if (error.status === 401 || error.status === 403) { handleError(error); break; }
             if (error.status === 409 || state.session.id !== session) break;
           }
         }
-        $('upload-progress').textContent = `${done} / ${files.length} 个文件已上传${failed ? `，${failed} 个失败；详情见提示` : ''}。合成进度见下方列表。`;
-        if (!failed) { droppedFiles = null; $('upload-files').value = ''; message(`${done} 个文件已上传并进入处理队列。`); }
+        $('upload-progress').textContent = `${done} / ${files.length} files uploaded${failed ? `; ${failed} failed—see the notice for details` : ''}. See the list below for stacking progress.`;
+        if (!failed) { droppedFiles = null; $('upload-files').value = ''; message(`${done} files uploaded and queued for processing.`); }
       } finally { button.disabled = false; $('upload-files').disabled = false; $('upload-device').disabled = false; void poll(); }
     });
 

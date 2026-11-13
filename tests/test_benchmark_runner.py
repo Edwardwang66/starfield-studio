@@ -1,4 +1,6 @@
 import json
+import html
+import re
 from pathlib import Path
 
 import numpy as np
@@ -6,6 +8,32 @@ import pytest
 from PIL import Image
 
 from starfield.benchmark.run import load_manifest, load_photo, run_benchmark
+from starfield.benchmark.figures import report
+
+
+def test_report_uses_english_and_preserves_user_labels_and_notes(tmp_path):
+    label = 'User label: <\u661f\u7a7a>'
+    notes = 'Observer note: \u4fdd\u7559\u539f\u6587 & <unprocessed>'
+    record = {'id': 'sample', 'label': label, 'notes': notes,
+              'original_size': [128, 128], 'working_size': [128, 128],
+              'training_tiles': 48, 'heldout_tiles': 16, 'candidate_count': 1,
+              'exif': {}, 'source_black_pixel_fraction': 0,
+              'color_profile': 'sRGB', 'container_format': 'JPEG', 'container_frames': 1,
+              'injection_status': 'skipped: unsuitable input'}
+    row = {'image_id': 'sample', 'method': 'none', 'heldout_span_p90_p10': 1,
+           'heldout_rmse': .1, 'highpass_mad': .05,
+           'candidate_contrast_abs_p95_pct': 0, 'negative_pixel_fraction': 0}
+    report(tmp_path, {'images': [record], 'generated_at_utc': '2026-11-13T00:00:00Z'},
+           [row], controlled=True, injected=[])
+    document = (tmp_path/'index.html').read_text(encoding='utf-8')
+    assert '<html lang="en">' in document
+    assert html.escape(label) in document
+    assert html.escape(notes) in document
+    authored_text = document.replace(html.escape(label), '').replace(html.escape(notes), '')
+    assert not re.search(r'[\u3400-\u9fff]', authored_text)
+    assert 'not an independent test set or a generalization-error estimate' in document
+    assert 'skipped does not mean passed' in document
+    assert 'does not show that these sources can be detected above the noise' in document
 
 
 def test_duplicate_ids_fail_before_outputs_can_be_overwritten(tmp_path):

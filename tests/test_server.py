@@ -14,6 +14,27 @@ TOKEN = 'test-token-long-enough-for-local-tests'
 AUTH = {'Authorization': f'Bearer {TOKEN}'}
 
 
+def test_benchmark_protocol_and_budget_validation(tmp_path):
+    with TestClient(create_app(tmp_path, TOKEN)) as c:
+        assert c.get('/api/benchmark').status_code == 401
+        assert c.get('/api/research/protocol').status_code == 401
+        assert c.get('/api/benchmark', headers=AUTH).json()['parity'] is None
+        protocol = c.get('/api/research/protocol', headers=AUTH).json()
+        assert [p['id'] for p in protocol['pipelines']] == ['P0', 'P1', 'P2', 'P3']
+        fields = {'group_id': 'night1', 'split': 'test', 'phone_capture_seconds': 30,
+                  'canon_capture_seconds': 30, 'comparison_grid_id': 'grid-1', 'reference_set_id': 'deep-a'}
+        assert c.put('/api/study', headers=AUTH, json=fields).status_code == 200
+        assert c.get('/api/session/manifest', headers=AUTH).json()['session']['study']['phone_capture_seconds'] == 30
+        assert c.get('/api/benchmark', headers=AUTH).json()['group_id'] == 'night1'
+        assert c.put('/api/study', headers=AUTH, json={**fields, 'phone_capture_seconds': -1}).status_code == 422
+        assert c.post('/api/research/run', headers=AUTH, json={'clip_sigma': 1}).status_code == 422
+        sid = c.get('/api/state', headers=AUTH).json()['session']['id']
+        c.post('/api/session', headers=AUTH, json={'name':'another tab'})
+        report = c.get('/api/benchmark', headers=AUTH, params={'session_id':sid}).json()
+        assert report['session_id'] == sid and report['group_id'] == 'night1'
+        assert c.get('/api/benchmark', headers=AUTH, params={'session_id':'unknown'}).status_code == 404
+
+
 def test_phone_handshake_requires_auth_known_session_and_expires(tmp_path):
     app = create_app(tmp_path, TOKEN)
     with TestClient(app) as c:

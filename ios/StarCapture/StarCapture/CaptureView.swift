@@ -20,25 +20,25 @@ struct CaptureView: View {
                             .scaleEffect(enlarged ? 3 : 1)
                             .frame(height: 275)
                             .clipped()
-                        Button(enlarged ? "还原预览" : "3× 对焦预览") { enlarged.toggle() }
+                        Button(enlarged ? "Reset preview" : "3× focus preview") { enlarged.toggle() }
                             .buttonStyle(.bordered).padding(10)
                     }
                     .background(Color.black)
                     .clipShape(RoundedRectangle(cornerRadius: 16))
-                    Text("预览放大不改变照片取景。此版保存原始序列，不做星空堆栈。")
+                    Text("Preview zoom does not change the captured field of view. This app saves RAW sequences; it does not stack them.")
                         .font(.caption).foregroundStyle(.secondary)
                     statusCard
                     MacSyncView()
                     controlCard
                     sequenceCard
                     actionButtons
-                    Text("请保持 App 在前台。返回主屏幕、锁屏或来电可能结束本组；已有文件保留。")
+                    Text("Keep the app open. Going to the Home Screen, locking your phone, or receiving a call may end this sequence. Saved files are kept.")
                         .font(.caption).foregroundStyle(.secondary)
                     Button { camera.refreshArchives(); showArchives = true } label: {
-                        Label("拍摄文件夹与 ZIP 导出", systemImage: "folder")
+                        Label("Captures & ZIP export", systemImage: "folder")
                             .frame(maxWidth: .infinity).padding(.vertical, 8)
                     }.buttonStyle(.bordered).disabled(camera.busy || camera.exporting)
-                    if camera.exporting { ProgressView("正在打包原始文件…") }
+                    if camera.exporting { ProgressView("Packaging original files…") }
                 }.padding(16)
             }
             .background(Color(red: 0.035, green: 0.045, blue: 0.06))
@@ -55,9 +55,9 @@ struct CaptureView: View {
             .onChange(of: scenePhase) { _, phase in
                 camera.setActive(phase == .active)
             }
-            .alert("拍摄提示", isPresented: Binding(get: { camera.errorMessage != nil },
+            .alert("Capture notice", isPresented: Binding(get: { camera.errorMessage != nil },
                                                   set: { if !$0 { camera.errorMessage = nil } })) {
-                Button("知道了", role: .cancel) { camera.errorMessage = nil }
+                Button("OK", role: .cancel) { camera.errorMessage = nil }
             } message: { Text(camera.errorMessage ?? "") }
             .sheet(isPresented: $showArchives) { archiveList }
         }
@@ -67,8 +67,8 @@ struct CaptureView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("STAR CAPTURE").font(.caption.weight(.bold)).tracking(3).foregroundStyle(accent)
-                Text("让每一帧星光留下来").font(.title2.weight(.semibold))
-                Text("主摄 · 独立 RAW · 三脚架").font(.caption).foregroundStyle(.secondary)
+                Text("Keep every frame of starlight").font(.title2.weight(.semibold))
+                Text("Main camera · RAW sequences · Tripod").font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
             Image(systemName: "sparkles").font(.title).foregroundStyle(accent)
@@ -78,48 +78,48 @@ struct CaptureView: View {
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(camera.busy ? "已保存 \(camera.saved) 张" : "\(camera.capabilities.name)")
+                Text(camera.busy ? "Saved: \(camera.saved) frames" : "\(camera.capabilities.name)")
                     .font(.headline.monospacedDigit())
                 Spacer()
                 Text(camera.thermal).font(.caption).foregroundStyle(.secondary)
             }
             Text(camera.status).font(.subheadline)
             if !camera.ready {
-                Button("重新准备相机") { camera.prepare() }.disabled(camera.busy)
+                Button("Prepare camera again") { camera.prepare() }.disabled(camera.busy)
             }
         }.cardStyle()
     }
 
     private var controlCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("01 / 相机参数").font(.caption.weight(.semibold)).foregroundStyle(accent)
-            Picker("原始格式", selection: $plan.mode) {
+            Text("01 / Camera settings").font(.caption.weight(.semibold)).foregroundStyle(accent)
+            Picker("RAW format", selection: $plan.mode) {
                 ForEach(camera.capabilities.rawModes) { mode in Text(mode.title).tag(mode) }
             }
             if plan.mode == .proRAW {
-                Text("ProRAW 含苹果计算摄影处理；不要当作独立 Bayer 数据。")
+                Text("ProRAW includes Apple computational processing. Treat it separately from Bayer RAW data.")
                     .font(.caption).foregroundStyle(.orange)
             }
             HStack {
-                Text("单张曝光")
+                Text("Exposure per frame")
                 Spacer()
                 Text(exposureText(plan.exposure)).monospacedDigit()
-                Button("最长") { plan.exposure = camera.capabilities.maxExposure }.font(.caption)
+                Button("Max") { plan.exposure = camera.capabilities.maxExposure }.font(.caption)
             }
             Slider(value: Binding(get: { log10(max(plan.exposure, camera.capabilities.minExposure)) },
                                   set: { plan.exposure = min(max(pow(10, $0), camera.capabilities.minExposure), camera.capabilities.maxExposure) }),
                    in: log10(camera.capabilities.minExposure)...log10(max(camera.capabilities.maxExposure, camera.capabilities.minExposure * 1.001)))
-            Text("硬件范围 \(exposureText(camera.capabilities.minExposure)) – \(exposureText(camera.capabilities.maxExposure))；不等于原生夜景总拍摄时长。")
+            Text("Hardware range: \(exposureText(camera.capabilities.minExposure))–\(exposureText(camera.capabilities.maxExposure)). This is not the total capture time of Apple's Night mode.")
                 .font(.caption).foregroundStyle(.secondary)
             HStack { Text("ISO"); Spacer(); Text("\(Int(plan.iso))").monospacedDigit() }
             Slider(value: $plan.iso, in: camera.capabilities.minISO...max(camera.capabilities.maxISO, camera.capabilities.minISO + 1))
-            HStack { Text("手动对焦位置"); Spacer(); Text(String(format: "%.3f", plan.focus)).monospacedDigit() }
+            HStack { Text("Manual focus position"); Spacer(); Text(String(format: "%.3f", plan.focus)).monospacedDigit() }
             Slider(value: $plan.focus, in: 0...1, step: 0.001)
-            Text("0–1 是镜头位置，不是米数。以亮星最小、最清晰为准；不要直接假定 1 就是准确无穷远。")
+            Text("0–1 is lens position, not distance in meters. Adjust until a bright star is smallest and sharpest; 1 may not be exact infinity focus.")
                 .font(.caption).foregroundStyle(.secondary)
-            Button("应用参数到预览") { camera.apply(plan) }
+            Button("Apply settings to preview") { camera.apply(plan) }
                 .buttonStyle(.bordered).frame(maxWidth: .infinity)
-            Text("主摄固定 1×；应用时锁定白平衡。光圈由当前设备配置决定并记录；本版不提供光圈调节。")
+            Text("The main camera stays at 1×. Applying settings locks white balance. Aperture is set by the device configuration and recorded; it is not adjustable here.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .cardStyle()
@@ -128,24 +128,24 @@ struct CaptureView: View {
 
     private var sequenceCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("02 / 连拍计划").font(.caption.weight(.semibold)).foregroundStyle(accent)
+            Text("02 / Capture sequence").font(.caption.weight(.semibold)).foregroundStyle(accent)
             HStack {
-                Text("天区名称")
+                Text("Target name")
                 TextField("sky01", text: $plan.label)
                     .multilineTextAlignment(.trailing).textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
             }
-            Picker("序列类型", selection: $plan.kind) {
-                Text("星空 Light").tag("light")
-                Text("遮光 Dark").tag("dark")
+            Picker("Frame type", selection: $plan.kind) {
+                Text("Light frames").tag("light")
+                Text("Dark frames").tag("dark")
             }.pickerStyle(.segmented)
-            Picker("张数", selection: $plan.frames) {
+            Picker("Frame count", selection: $plan.frames) {
                 ForEach([1, 16, 32, 64], id: \.self) { Text("\($0)").tag($0) }
             }.pickerStyle(.segmented)
-            Stepper("启动延时：\(Int(plan.delay)) 秒", value: $plan.delay, in: 0...30, step: 1)
-            Stepper("保存后间隔：\(String(format: "%.1f", plan.gap)) 秒", value: $plan.gap, in: 0...10, step: 0.5)
-            Toggle("记录相对姿态 · 10 Hz", isOn: $plan.recordMotion)
-            Text("单张写入成功后再拍下一张。总时长还包括读出、处理和写盘；姿态不是绝对星空朝向。")
+            Stepper("Start delay: \(Int(plan.delay)) s", value: $plan.delay, in: 0...30, step: 1)
+            Stepper("Delay after saving: \(String(format: "%.1f", plan.gap)) s", value: $plan.gap, in: 0...10, step: 0.5)
+            Toggle("Record relative orientation · 10 Hz", isOn: $plan.recordMotion)
+            Text("Each frame is saved before the next capture starts. Total time includes readout, processing, and writing. Orientation is relative, not an absolute sky direction.")
                 .font(.caption).foregroundStyle(.secondary)
         }.cardStyle().disabled(camera.busy || camera.exporting)
     }
@@ -155,11 +155,11 @@ struct CaptureView: View {
             Button {
                 camera.start(plan)
             } label: {
-                Label(plan.frames == 1 ? "拍摄测试帧" : "开始 \(plan.frames) 张", systemImage: "camera.aperture")
+                Label(plan.frames == 1 ? "Capture test frame" : "Capture \(plan.frames) frames", systemImage: "camera.aperture")
                     .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 12)
             }.buttonStyle(.borderedProminent).disabled(!camera.ready || camera.busy || camera.exporting)
             if camera.busy {
-                Button("停止") { camera.stop() }
+                Button("Stop") { camera.stop() }
                     .font(.headline).padding(.vertical, 12).buttonStyle(.bordered)
             }
         }
@@ -169,26 +169,26 @@ struct CaptureView: View {
         NavigationStack {
             List {
                 Section {
-                    Text("也可在“文件 → 我的 iPhone → StarCapture → Captures”中访问。running 表示尚未正常结束，可能是拍摄中或上次中断。请勿删除 App，卸载会删除本机数据。")
+                    Text("Also available in Files → On My iPhone → StarCapture → Captures. A running status means the sequence is active or was interrupted before it closed. Deleting the app deletes its local data.")
                         .font(.caption)
                 }
                 ForEach(camera.archives) { archive in
                     VStack(alignment: .leading, spacing: 8) {
                         Text(archive.url.lastPathComponent).font(.caption.monospaced()).textSelection(.enabled)
-                        Text("\(archive.count) 张已记录 · \(archive.status)").font(.subheadline)
-                        Button("导出此组 ZIP") {
+                        Text("Recorded: \(archive.count) frames · \(archive.status)").font(.subheadline)
+                        Button("Export sequence as ZIP") {
                             camera.export(archive)
                         }.disabled(camera.exporting)
-                        Button("将此组同步到当前 Mac 会话") {
+                        Button("Sync sequence to current Mac session") {
                             MacSync.shared.enqueueArchive(archive.url)
                         }.disabled(camera.busy || camera.exporting)
                     }.padding(.vertical, 5)
                 }
-                if camera.archives.isEmpty { Text("还没有拍摄记录") }
-                if camera.exporting { ProgressView("正在打包，请稍候…") }
+                if camera.archives.isEmpty { Text("No captures yet") }
+                if camera.exporting { ProgressView("Packaging files…") }
             }
-            .navigationTitle("原始拍摄文件")
-            .toolbar { Button("完成") { showArchives = false }.disabled(camera.exporting) }
+            .navigationTitle("Original captures")
+            .toolbar { Button("Done") { showArchives = false }.disabled(camera.exporting) }
             .sheet(item: $camera.sharedExport) { export in ExportSheet(url: export.url) }
         }
         .interactiveDismissDisabled(camera.exporting)

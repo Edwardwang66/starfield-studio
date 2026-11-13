@@ -7,7 +7,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
     @Published private(set) var capabilities = CameraCapabilities()
     @Published private(set) var ready = false
     @Published private(set) var busy = false
-    @Published private(set) var status = "准备相机…"
+    @Published private(set) var status = "Preparing camera…"
     @Published private(set) var saved = 0
     @Published private(set) var thermal = ""
     @Published private(set) var archives: [CaptureArchive] = []
@@ -65,11 +65,11 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification,
                                              object: session, queue: nil) { [weak self] _ in
-            self?.queue.async { self?.interrupt("相机被系统中断；已保存的文件保留。") }
+            self?.queue.async { self?.interrupt("The system interrupted the camera. Saved files are kept.") }
         })
         observers.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification,
                                              object: session, queue: nil) { [weak self] note in
-            let message = (note.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription ?? "相机会话错误"
+            let message = (note.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription ?? "Camera session error"
             self?.queue.async { self?.interrupt(message) }
         })
         observers.append(center.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification,
@@ -77,7 +77,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             self?.queue.async {
                 self?.updateThermal()
                 if ProcessInfo.processInfo.thermalState == .critical {
-                    self?.interrupt("设备温度达到 critical，已停止本次拍摄。")
+                    self?.interrupt("Device temperature is critical. Capture has stopped.")
                 }
             }
         })
@@ -92,10 +92,10 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { allowed in
                 if allowed { self.queue.async { self.configureAndStart() } }
-                else { self.showError("请在系统设置中允许 StarCapture 使用相机。") }
+                else { self.showError("Allow StarCapture to access the camera in Settings.") }
             }
         default:
-            showError("没有相机权限。请到设置 → StarCapture → 相机，允许访问。")
+            showError("Camera access is denied. Find StarCapture in Settings and enable Camera access.")
         }
         refreshArchives()
     }
@@ -105,14 +105,14 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         do {
             if !configured {
                 guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
-                    throw CaptureError.message("找不到后置主摄。模拟器无法验证 RAW 拍摄。")
+                    throw CaptureError.message("The rear main camera was not found. RAW capture cannot be verified in the simulator.")
                 }
                 let input = try AVCaptureDeviceInput(device: camera)
                 session.beginConfiguration()
                 session.sessionPreset = .photo
                 guard session.canAddInput(input), session.canAddOutput(output) else {
                     session.commitConfiguration()
-                    throw CaptureError.message("无法建立相机输入与照片输出。")
+                    throw CaptureError.message("Could not configure camera input and photo output.")
                 }
                 session.addInput(input)
                 session.addOutput(output)
@@ -130,7 +130,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             }
             if !session.isRunning { session.startRunning() }
             guard let camera = device, camera.isExposureModeSupported(.custom) else {
-                throw CaptureError.message("当前相机不支持手动曝光。")
+                throw CaptureError.message("This camera does not support manual exposure.")
             }
             var modes: [RawMode] = []
             if output.availableRawPhotoPixelFormatTypes.contains(where: { AVCapturePhotoOutput.isBayerRAWPixelFormat($0) }) { modes.append(.bayer) }
@@ -139,9 +139,9 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             let maxDuration = CMTimeGetSeconds(camera.activeFormat.maxExposureDuration)
             guard !modes.isEmpty, minDuration.isFinite, maxDuration.isFinite, minDuration > 0, maxDuration >= minDuration,
                   output.maxPhotoDimensions.width > 0, output.maxPhotoDimensions.height > 0 else {
-                throw CaptureError.message("当前主摄配置没有可用 RAW 或有效曝光范围；不会改存 JPEG。")
+                throw CaptureError.message("This camera configuration has no available RAW format or valid exposure range. Capture will not fall back to JPEG.")
             }
-            limits = CameraCapabilities(name: camera.localizedName, minExposure: minDuration,
+            limits = CameraCapabilities(name: "Rear main camera", minExposure: minDuration,
                 maxExposure: maxDuration, minISO: camera.activeFormat.minISO, maxISO: camera.activeFormat.maxISO,
                 rawModes: modes, manualFocus: camera.isLockingFocusWithCustomLensPositionSupported,
                 dimensions: "\(output.maxPhotoDimensions.width) × \(output.maxPhotoDimensions.height)")
@@ -149,7 +149,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             publish {
                 self.capabilities = snapshot
                 self.ready = true
-                self.status = "主摄已就绪 · 先拍 1 张检查对焦和文件"
+                self.status = "Main camera ready · Take a test frame to check focus and files"
             }
             updateThermal()
         } catch { publish { self.ready = false }; showError(error.localizedDescription) }
@@ -159,7 +159,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         queue.async {
             guard self.run == nil, self.pending == nil, !self.controlsPending else { return }
             self.applyControls(plan) { result in
-                if case .success = result { self.publish { self.status = "曝光、对焦及白平衡已锁定；检查亮星是否最小。" } }
+                if case .success = result { self.publish { self.status = "Exposure, focus, and white balance are locked. Check that bright stars are as small as possible." } }
                 if case .failure(let error) = result { self.showError(error.localizedDescription) }
             }
         }
@@ -171,14 +171,14 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             guard let camera = device, session.isRunning, appActive,
                   camera.isLockingFocusWithCustomLensPositionSupported,
                   camera.isWhiteBalanceModeSupported(.locked) else {
-                throw CaptureError.message("相机未运行，或当前设备不支持所需的对焦／白平衡锁定。")
+                throw CaptureError.message("The camera is not running, or this device does not support the required focus and white balance locks.")
             }
             try camera.lockForConfiguration()
             defer { camera.unlockForConfiguration() }
             controlsPending = true
             let token = UUID()
             controlToken = token
-            publish { self.busy = true; self.status = "正在应用并等待相机参数生效…" }
+            publish { self.busy = true; self.status = "Applying camera settings…" }
             camera.videoZoomFactor = 1
             camera.isSubjectAreaChangeMonitoringEnabled = false
             if camera.hasTorch { camera.torchMode = .off }
@@ -204,7 +204,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
                 self.controlsPending = false
                 let capturing = self.run != nil
                 self.publish { self.busy = capturing }
-                completion(.failure(CaptureError.message("等待手动参数生效超时；请重新准备相机。")))
+                completion(.failure(CaptureError.message("Timed out applying manual settings. Prepare the camera again.")))
             }
         } catch { completion(.failure(error)) }
     }
@@ -215,7 +215,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             do {
                 try plan.validate(self.limits)
                 guard self.session.isRunning, self.appActive, let camera = self.device else {
-                    throw CaptureError.message("相机尚未准备好。")
+                    throw CaptureError.message("The camera is not ready yet.")
                 }
                 let store = try SessionStore(plan: plan, device: [
                     "camera_name": camera.localizedName, "camera_type": camera.deviceType.rawValue,
@@ -236,7 +236,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
                     case .success:
                         self.startMotionIfRequested(context)
                         guard self.run?.id == context.id else { return }
-                        self.publish { self.status = "等待 \(Int(plan.delay)) 秒后开始 · \(plan.frames) 张" }
+                        self.publish { self.status = "Starting in \(Int(plan.delay)) s · \(plan.frames) frames" }
                         self.scheduleFrame(after: plan.delay, runID: context.id)
                     case .failure(let error):
                         self.finishRun(status: "failed", reason: error.localizedDescription)
@@ -255,12 +255,12 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
 
     private func captureNext() {
         guard let context = run, let camera = device, pending == nil else { return }
-        guard appActive, session.isRunning else { finishRun(status: "failed", reason: "相机会话已停止。"); return }
+        guard appActive, session.isRunning else { finishRun(status: "failed", reason: "The camera session stopped."); return }
         guard context.progress.beginFrame() else { return }
         let isBayer = context.plan.mode == .bayer
         guard let rawFormat = output.availableRawPhotoPixelFormatTypes.first(where: {
             isBayer ? AVCapturePhotoOutput.isBayerRAWPixelFormat($0) : AVCapturePhotoOutput.isAppleProRAWPixelFormat($0)
-        }) else { finishRun(status: "failed", reason: "所选 RAW 格式已不可用。"); return }
+        }) else { finishRun(status: "failed", reason: "The selected RAW format is no longer available."); return }
         let settings = AVCapturePhotoSettings(rawPixelFormatType: rawFormat)
         if let connection = output.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
@@ -286,11 +286,11 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         }
         let request = Pending(captureID: settings.uniqueID, runID: context.id, index: index, record: record)
         pending = request
-        publish { self.status = "正在拍摄 \(index) / \(context.plan.frames) · RAW 写入后继续" }
+        publish { self.status = "Capturing \(index) / \(context.plan.frames) · Saving RAW before continuing" }
         output.capturePhoto(with: settings, delegate: self)
         queue.asyncAfter(deadline: .now() + max(45, context.plan.exposure * 3 + 20)) {
             guard self.pending?.captureID == request.captureID else { return }
-            self.interrupt("照片回调超时；已保存的文件保留。请重新打开 App 检查相机。")
+            self.interrupt("The camera response timed out. Saved files are kept. Reopen the app to check the camera.")
         }
     }
 
@@ -301,7 +301,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             do {
                 if let error { throw error }
                 guard photo.isRawPhoto, !request.saved, let data = photo.fileDataRepresentation(), !data.isEmpty else {
-                    throw CaptureError.message("没有收到有效 RAW 数据。")
+                    throw CaptureError.message("No valid RAW data was received.")
                 }
                 var record = request.record
                 record["callback_utc"] = SessionStore.utc()
@@ -328,8 +328,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             switch outcome {
             case .scheduleNext: self.scheduleFrame(after: context.plan.gap, runID: context.id)
             case .completed: self.finishRun(status: "completed", reason: nil)
-            case .stopped: self.finishRun(status: "stopped", reason: "用户停止；当前帧保存完成。")
-            case .failed: self.finishRun(status: "failed", reason: failure ?? "RAW 文件未成功保存。")
+            case .stopped: self.finishRun(status: "stopped", reason: "Stopped by user. The current frame was saved.")
+            case .failed: self.finishRun(status: "failed", reason: failure ?? "The RAW file could not be saved.")
             case .ignore: break
             }
         }
@@ -339,8 +339,8 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         queue.async {
             guard let context = self.run else { return }
             if context.progress.requestStop() {
-                self.finishRun(status: "stopped", reason: "用户停止。")
-            } else { self.publish { self.status = "正在停止：等待当前 RAW 保存完成…" } }
+                self.finishRun(status: "stopped", reason: "Stopped by user.")
+            } else { self.publish { self.status = "Stopping after the current RAW file is saved…" } }
         }
     }
 
@@ -349,14 +349,14 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
         motion.stopDeviceMotionUpdates()
         var closingError: String?
         do { try context.store.finish(status: status, reason: reason) }
-        catch { closingError = "文件夹结束记录未写入：\(error.localizedDescription)。已有 DNG 保留。" }
+        catch { closingError = "Could not write the sequence's closing record: \(error.localizedDescription). Existing DNG files are kept." }
         run = nil
         let applying = controlsPending
         let problem = closingError ?? (status == "failed" ? reason : nil)
         publish {
             self.busy = applying
             UIApplication.shared.isIdleTimerDisabled = false
-            self.status = status == "completed" ? "拍摄完成 · 原始文件已保存" : "本组已结束 · 已有文件保留"
+            self.status = status == "completed" ? "Capture complete · Original files saved" : "Sequence ended · Saved files kept"
             if let problem { self.errorMessage = problem }
         }
         refreshArchivesOnQueue()
@@ -376,7 +376,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
             self.appActive = active
             if active { self.configureAndStart() }
             else {
-                if self.run != nil { self.interrupt("App 离开前台，已结束本组；返回后请手动开始新组。") }
+                if self.run != nil { self.interrupt("The app left the foreground, ending this sequence. Start a new sequence when you return.") }
                 if self.pending == nil, self.session.isRunning { self.session.stopRunning() }
             }
         }
@@ -405,7 +405,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
                 let values = [data.timestamp - context.uptimeOrigin, q.x, q.y, q.z, q.w, r.x, r.y, r.z, g.x, g.y, g.z]
                 let line = values.map { String($0) }.joined(separator: ",") + "\n"
                 do { try context.store.appendMotion(line) }
-                catch { self.finishRun(status: "failed", reason: "姿态记录写入失败：\(error.localizedDescription)") }
+                catch { self.finishRun(status: "failed", reason: "Could not write orientation data: \(error.localizedDescription)") }
             }
         }
     }
@@ -428,7 +428,7 @@ final class CameraEngine: NSObject, ObservableObject, AVCapturePhotoCaptureDeleg
     }
 
     private func updateThermal() {
-        let labels = ["正常", "温暖", "较热 · 留意噪声", "过热"]
+        let labels = ["Normal", "Warm", "Hot · Watch for noise", "Overheating"]
         let value = ProcessInfo.processInfo.thermalState.rawValue
         publish { self.thermal = labels[min(max(value, 0), labels.count - 1)] }
     }
