@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-IMAGE_SUFFIXES = {".cr3", ".cr2", ".dng", ".tif", ".tiff", ".jpg", ".jpeg", ".png"}
+IMAGE_SUFFIXES = {".cr3", ".cr2", ".dng", ".tif", ".tiff", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 FileCallback = Callable[[Path], None]
 
 

@@ -47,3 +47,9 @@ textarea{width:100%;box-sizing:border-box;background:#111823;color:#edf2f7;borde
 .alignment-confirm { display: flex !important; align-items: center; gap: 10px; }
 .alignment-confirm input { width: auto; flex: 0 0 auto; }
 .alignment-panel .research-gallery img { width: 100%; height: auto; object-fit: contain; }
+
+/* Simple folder workbench is the default; device controls remain opt-in. */
+[hidden]{display:none!important}
+.workspace.simple-workspace{grid-template-columns:minmax(0,1fr)}
+.simple-workspace main{width:100%;max-width:1200px;margin:0 auto;min-width:0;box-sizing:border-box}
+.simple-pairs>p{line-height:1.6}.simple-pairs .research-fields{margin-top:20px}.simple-pairs .inline-input input{min-width:0;flex:1}.simple-pairs .research-gallery figure{margin:0;min-width:0}.simple-pairs .research-gallery img{width:100%;height:auto}.simple-pairs .research-gallery{margin-top:20px}.simple-pairs figcaption{font-size:12px;padding:8px 0}.simple-pairs #simple-pair-results>button{margin:10px 0}#advanced-workspace>button{margin:12px 0}

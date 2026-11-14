@@ -12,8 +12,8 @@
     <a class="brand" href="/" aria-label="Starfield Studio home"><span class="brand-icon">✦</span><span>STARFIELD <strong>STUDIO</strong><small>Astrophotography workspace</small></span></a>
     <div class="top-status"><span class="status-pill" id="connection-status"><i></i>Not connected</span><button class="quiet compact" id="lock-button" type="button">Connection settings</button></div>
   </header>
-  <div class="workspace">
-    <aside class="sidebar">
+  <div class="workspace simple-workspace" id="workspace">
+    <aside class="sidebar" id="advanced-sidebar" hidden>
       <div class="side-heading">CAPTURE CONTROL <span>01</span></div>
       <section class="control-section">
         <div class="section-label">Capture session</div>
@@ -53,8 +53,26 @@
       <div class="sidebar-footer"><span class="small-star">✦</span><p>Original files preserved<br><strong>Separate stacks for each device</strong></p></div>
     </aside>
     <main>
-      <div class="page-heading"><div><div class="eyebrow">OBSERVATION DESK</div><h1>Let faint starlight build.</h1><p>Capture, transfer, and stack—frame by frame.</p></div><button id="demo-button" class="secondary" type="button">Run simulated starfield</button></div>
+      <div class="page-heading"><div><div class="eyebrow">TRAINING PAIRS</div><h1>One folder. A shared sky.</h1><p>Choose two photos. Align, crop and save them together.</p></div><button id="advanced-toggle" class="quiet" type="button" aria-expanded="false" aria-controls="advanced-workspace">Show advanced workspace</button></div>
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <section class="panel research-panel simple-pairs" aria-labelledby="simple-pair-title">
+        <div class="panel-heading"><h2 id="simple-pair-title">One folder · Training pairs</h2><span class="stream-label">NO PHONE APP REQUIRED</span></div>
+        <p>Connect both devices to your Mac. Let EOS Utility download Canon photos into your capture folder. Take iPhone photos in Camera, then import them into the same folder using Image Capture over USB, or transfer with AirDrop.</p>
+        <p class="hint">Finish both transfers before scanning. Studio reads the folder and does not control USB devices in this workflow. If Image Capture interrupts Canon, finish the Canon download and quit EOS Utility before importing iPhone photos. Shutters and transfers are not synchronized automatically.</p>
+        <form id="pair-scan-form"><label for="pair-folder">Capture folder on this Mac</label><div class="inline-input"><input id="pair-folder" required placeholder="/Users/you/Pictures/StarfieldCapture" autocomplete="off"><button id="pair-scan" class="secondary" type="submit">Scan folder</button></div></form>
+        <form id="simple-pair-form" class="research-fields">
+          <label>iPhone input<select id="simple-pair-phone" required><option value="">Scan the folder first</option></select></label>
+          <label>Canon target<select id="simple-pair-canon" required><option value="">Scan the folder first</option></select></label>
+          <label class="wide-field">Capture group<input id="simple-pair-group" required maxlength="80" pattern="[A-Za-z0-9_-]+" placeholder="Filled after scanning"></label>
+          <label class="wide-field alignment-confirm"><input id="simple-pair-confirm" type="checkbox" required>I checked the device labels. Both photos show overlapping sky, were taken close together, and have finished transferring.</label>
+          <button id="simple-pair-run" class="primary" type="submit" disabled>Align &amp; save pair</button>
+        </form>
+        <p id="simple-pair-status" role="status" aria-live="polite">Choose a folder containing both devices' photos. Subfolders are not scanned.</p>
+        <div id="simple-pair-results"></div>
+        <p class="hint">Saved under training_pairs: original file copies, input.tiff, target.tiff, valid_mask.png, previews and pair metadata. Each pair is aligned afresh on a working grid with a maximum long edge of 1536 pixels, then cropped to shared valid coverage. Full-resolution originals are retained. A successful alignment does not certify Canon target quality or matched brightness; review before training. Keep related captures in the same group and dataset split.</p>
+      </section>
+      <div id="advanced-workspace" hidden>
+      <button id="demo-button" class="secondary" type="button">Run simulated starfield</button>
       <div class="metrics-bar"><div><span class="metric-title">Images received</span><strong id="metric-total">0</strong></div><div><span class="metric-title">Pending</span><strong id="metric-pending">0</strong></div><div><span class="metric-title">Failed</span><strong id="metric-failed">0</strong></div><div class="compute-metric"><span class="metric-title">Processing</span><strong id="compute-mode">Waiting to connect</strong><span id="compute-detail">Local workspace</span></div></div>
       <section class="panel research-panel alignment-panel" aria-labelledby="alignment-title">
         <div class="panel-heading"><h2 id="alignment-title">Common-view alignment · Connection setup</h2><button id="alignment-reset" class="secondary" type="button">New alignment</button></div>
@@ -126,13 +144,14 @@
       </section>
       <section class="bottom-grid">
         <div class="panel"><div class="panel-heading"><h2>Image transfers</h2><span id="transfer-count" class="muted">Latest 50 images</span></div>
-          <form id="upload-form" class="drop-zone"><label for="upload-files">Drop images here or choose files</label><input id="upload-files" type="file" multiple accept=".dng,.cr3,.cr2,.tif,.tiff,.png,.jpg,.jpeg"><div class="upload-options"><select id="upload-device" aria-label="Source device for imported files"><option value="canon">Canon images</option><option value="iphone">iPhone images</option></select><button class="secondary" id="upload-button" type="submit">Import selected files</button></div><span class="hint" id="upload-progress">DNG / CR3 / TIFF / PNG / JPEG</span></form>
-          <p class="hint">Native iPhone Night mode is supported through imported JPEG/PNG files. HEIC is not decoded by this version: keep the HEIC original and export a maximum-quality JPEG copy from Photos on Mac. Converted JPEGs are rendered inputs, not sensor RAW.</p>
+          <form id="upload-form" class="drop-zone"><label for="upload-files">Drop images here or choose files</label><input id="upload-files" type="file" multiple accept=".dng,.cr3,.cr2,.tif,.tiff,.png,.jpg,.jpeg,.heic,.heif"><div class="upload-options"><select id="upload-device" aria-label="Source device for imported files"><option value="canon">Canon images</option><option value="iphone">iPhone images</option></select><button class="secondary" id="upload-button" type="submit">Import selected files</button></div><span class="hint" id="upload-progress">DNG / CR3 / TIFF / PNG / JPEG / HEIC</span></form>
+          <p class="hint">Native iPhone Night mode supports HEIC and JPEG imports. HEIC processing uses its primary 8-bit SDR image; HDR gain maps are not applied. Embedded ICC profiles are converted to sRGB where present. These are rendered inputs, not sensor RAW; original files are preserved.</p>
           <div class="table-wrap"><table><thead><tr><th>File</th><th>Source</th><th>Status</th><th>Received</th></tr></thead><tbody id="frame-list"><tr><td colspan="4" class="table-empty">No files received</td></tr></tbody></table></div>
         </div>
         <div class="panel log-panel"><div class="panel-heading"><h2>Session log</h2><span class="muted" id="last-refresh">Waiting for status</span></div><ol class="logs" id="logs"><li class="log-empty">Connect to see device and processing events.</li></ol><div class="compute-note"><strong>Optional remote processing</strong><p>Connect a 5090 workstation in the launch configuration. Originals are preserved during remote failures. Select “Retry failed frames” after reconnecting. To process locally, change the launch configuration and restart the service.</p></div></div>
       </section>
       <footer class="main-footer"><span>STARFIELD STUDIO</span><span>Originals preserved · Field activity traceable</span></footer>
+      </div>
     </main>
   </div>
   <div class="modal-backdrop" id="auth-modal"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="auth-title"><button id="close-auth" class="close-button" type="button" aria-label="Close connection settings" hidden>×</button><span class="modal-mark">✦</span><div class="eyebrow">LOCAL WORKSPACE</div><h2 id="auth-title">Connect to your workspace</h2><p>Enter the access token shown when you start the Mac service. It is stored only in this browser tab.</p><form id="auth-form"><label for="token-input">Access token</label><input id="token-input" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="Paste the token from your terminal"><p id="auth-error" class="error" role="alert"></p><button class="primary full" type="submit">Connect workspace</button></form><p class="hint">Connect your phone to the Mac over the same Wi-Fi network or USB Personal Hotspot.</p></section></div>

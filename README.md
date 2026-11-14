@@ -1,5 +1,7 @@
 # Starfield Studio
 
+**Simplest workflow: one folder, two devices.** The default English home screen now scans a shared EOS Utility / iPhone import folder. Choose one photo from each device, then **Align & save pair** to preserve originals and export aligned/cropped training candidates. No phone app or direct USB control is required. Native HEIC import is supported; rerun `Setup Mac.command` after updating. [Three-step guide and output layout](docs/SIMPLE_CAPTURE_PAIRS.md).
+
 **Native Camera / USB recovery:** StarCapture is optional: import native iPhone Night mode photos from your Mac. Canon USB `-53` errors now include an EOS Utility folder-sync shortcut and better diagnostics; capture no longer opens an extra summary connection first. See [native capture and USB recovery](docs/NATIVE_CAMERA_WORKFLOW.md).
 
 **Common-view setup:** After connecting both devices, take one reference per device and use **Align & crop reference pair**. Includes shared crops, overlay inspection, geometry JSON and reconnection invalidation. Rerun `Setup Mac.command` after updating. See [common-view alignment](docs/COMMON_VIEW_ALIGNMENT.md).

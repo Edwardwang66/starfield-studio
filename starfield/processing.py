@@ -7,6 +7,7 @@ sRGB inverse transfer. Working resolution and resampling are explicitly logged.
 from __future__ import annotations
 
 import math
+import io
 import os
 import threading
 from pathlib import Path
@@ -14,7 +15,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 import tifffile
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageCms
+from pillow_heif import register_heif_opener
+
+register_heif_opener(thumbnails=False)
 
 
 MAX_DECODED_PIXELS = 80_000_000
@@ -56,13 +60,27 @@ def decode_image(path: Path, max_side: int = 2048) -> tuple[np.ndarray, dict]:
     elif suffix in {'.tif', '.tiff'}:
         image = _read_tiff(path)
         decode = 'TIFF values treated as linear; user must confirm input encoding'
-    elif suffix in {'.png', '.jpg', '.jpeg'}:
-        with Image.open(path) as source:
+    elif suffix in {'.png', '.jpg', '.jpeg', '.heic', '.heif'}:
+        try:
+            opened = Image.open(path)
+        except Image.DecompressionBombError as error:
+            raise ValueError('Decoded image exceeds the 80 megapixel limit') from error
+        with opened as source:
             _check_dimensions((source.height, source.width))
+            profile = source.info.get('icc_profile')
             source = ImageOps.exif_transpose(source).convert('RGB')
+            if profile:
+                try:
+                    source = ImageCms.profileToProfile(source, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+                                                       ImageCms.createProfile('sRGB'), outputMode='RGB')
+                except (OSError, ValueError, ImageCms.PyCMSError) as error:
+                    raise ValueError('Cannot convert embedded color profile to sRGB; export a tagged sRGB copy.') from error
             image = np.asarray(source).astype(np.float32) / 255
         image = np.where(image <= .04045, image / 12.92, ((image + .055) / 1.055)**2.4)
         decode = 'approximate inverse sRGB; rendered input, not calibrated RAW'
+        decode += '; embedded ICC converted to sRGB' if profile else '; no ICC profile: sRGB assumed'
+        if suffix in {'.heic', '.heif'}:
+            decode += '; primary 8-bit SDR decode; HDR gain map/auxiliary images not applied; original retained'
     else:
         raise ValueError(f'Unsupported image format: {suffix}')
     if image.ndim == 2:
