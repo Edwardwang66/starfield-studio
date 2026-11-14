@@ -546,6 +546,7 @@ if (typeof document !== 'undefined') {
       renderDevice('canon', 'Waiting for USB camera detection');
       renderDevice('iphone', 'Waiting for the first phone image');
       const canon = state.devices && state.devices.canon || {};
+      $('canon-folder-recovery').hidden = canon.error_code !== 'usb_claim';
       const ports = (canon.devices || []).filter(device => device.canon);
       const oldPort = $('canon-port').value;
       const signature = ports.map(device => device.port + device.model).join('|');
@@ -660,6 +661,14 @@ if (typeof document !== 'undefined') {
       void action($('capture-button'), () => api('/api/canon/start', { method: 'POST', json: { frames: Number($('canon-frames').value), interval_seconds: Number($('canon-interval').value), port: $('canon-port').value || null } }), 'Capture requested. Check device status and the session log for progress.');
     });
     $('stop-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/canon/stop', { method: 'POST', json: {} }), 'Camera stop requested.'));
+    $('canon-folder-recovery').addEventListener('click', event => void action(event.currentTarget, async () => {
+      const status = await api('/api/canon/stop', {method: 'POST', json: {}});
+      if (status.running) throw new Error('Canon is still stopping. Wait, then select folder sync again.');
+      $('folder-sync-details').open = true;
+      $('watch-device').value = 'canon';
+      $('watch-path').focus();
+      message('Open EOS Utility and set a download folder. Enter that same folder here, start sync, then take a new photo in EOS Utility. Keep Studio direct capture stopped.');
+    }));
     $('diagnostic-button').addEventListener('click', event => void action(event.currentTarget, async () => {
       $('diagnostic-result').hidden = false;
       $('diagnostic-result').textContent = 'Checking drivers and Mac USB devices. This may take about 20 seconds…';

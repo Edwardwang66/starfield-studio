@@ -481,7 +481,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
         report['captured_at'] = now()
         # Deliberately omit tokens, frame filenames and acquisition directories.
         report['canon'] = {k: v for k, v in hub.canon.status().items()
-                           if k in ('state', 'devices', 'selected_port', 'model', 'checked_at')}
+                           if k in ('state', 'devices', 'selected_port', 'model', 'checked_at', 'last_operation', 'error_code')}
         report['iphone'] = hub.state()['devices']['iphone']
         return report
 

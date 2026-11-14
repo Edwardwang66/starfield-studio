@@ -6,6 +6,7 @@ import os
 import platform
 import plistlib
 import subprocess
+from pathlib import PurePosixPath
 
 from .devices import CanonCapture
 
@@ -13,6 +14,7 @@ from .devices import CanonCapture
 def connection_diagnostics():
     report = {'platform': platform.system(), 'architecture': platform.machine(),
               'usb_devices': [], 'usb_inventory_status': 'unsupported', 'driver': {},
+              'camera_processes': {'status': 'unsupported', 'names': [], 'proves_usb_ownership': False},
               'checks': [
                   'Canon: Choose USB connection app → Photo Import/Remote Control.',
                   'Use a USB data cable; connect Canon directly to the Mac for diagnosis.',
@@ -31,6 +33,20 @@ def connection_diagnostics():
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         report['driver'] = {'error': str(error)}
     if platform.system() == 'Darwin':
+        report['macos_version'] = platform.mac_ver()[0]
+        try:
+            processes = subprocess.run(['/bin/ps', '-axo', 'comm='], capture_output=True, text=True,
+                                       timeout=5, check=False, env=env, encoding='utf-8', errors='replace')
+            known = {'ptpcamera': 'PTPCamera', 'ptpcamerad': 'ptpcamerad', 'eosutility': 'EOS Utility',
+                     'eosutility3': 'EOS Utility 3', 'eosutilitylauncher': 'EOS Utility Launcher',
+                     'imagecapture': 'Image Capture', 'photos': 'Photos', 'preview': 'Preview',
+                     'adobelightroomclassic': 'Adobe Lightroom Classic', 'captureone': 'Capture One'}
+            names = {known[key] for line in processes.stdout.splitlines()
+                     if (key := PurePosixPath(line.strip()).name.lower().replace(' ', '')) in known}
+            report['camera_processes'] = {'status': 'ok' if processes.returncode == 0 else 'error',
+                                          'names': sorted(names), 'proves_usb_ownership': False}
+        except (OSError, subprocess.SubprocessError):
+            report['camera_processes']['status'] = 'error'
         try:
             result = subprocess.run(['/usr/sbin/ioreg', '-a', '-p', 'IOUSB', '-l'],
                                     capture_output=True, timeout=10, check=True)
