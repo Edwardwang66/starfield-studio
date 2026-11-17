@@ -40,13 +40,25 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--patch-size", type=int, default=128)
     parser.add_argument("--max-side", type=int, default=1024)
+    parser.add_argument("--device", choices=("cuda", "mps", "cpu", "auto"), default="cuda")
     parser.add_argument("--output", default="research/noise_low_light/checkpoints/denoiser.pt")
     args = parser.parse_args()
 
-    if torch.cuda.is_available():
+    if args.device == "cuda":
+        if not torch.cuda.is_available():
+            raise RuntimeError("CUDA requested but no CUDA device is available")
         device = torch.device("cuda")
-    elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+    elif args.device == "mps":
+        if getattr(torch.backends, "mps", None) is None or not torch.backends.mps.is_available():
+            raise RuntimeError("MPS requested but no Apple GPU is available")
         device = torch.device("mps")
+    elif args.device == "auto":
+        if torch.cuda.is_available():
+            device = torch.device("cuda")
+        elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+            device = torch.device("mps")
+        else:
+            device = torch.device("cpu")
     else:
         device = torch.device("cpu")
     train_set = SelfSupervisedDngDataset(

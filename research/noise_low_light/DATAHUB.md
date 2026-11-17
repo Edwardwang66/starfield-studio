@@ -14,7 +14,8 @@ clean ground-truth reference.
 python -m pip install -r research/noise_low_light/ml_requirements.txt
 python -m research.noise_low_light.train \
   --manifest research/noise_low_light/manifest.csv \
-  --epochs 20
+  --epochs 20 \
+  --device cuda
 ```
 
 If CUDA is available, the script uses it automatically. Otherwise it runs on
