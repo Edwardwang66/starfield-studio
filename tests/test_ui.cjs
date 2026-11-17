@@ -4,6 +4,30 @@ const { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetric
 const { pairingAddress } = require('../starfield/static/app.js');
 const { createBenchmarkLoader, benchmarkStatus, studyComparisonFields } = require('../starfield/static/app.js');
 const { alignmentContext, sameAlignmentContext } = require('../starfield/static/app.js');
+const { createPairScanner, pairOptions, pairGroup } = require('../starfield/static/app.js');
+
+test('rescanning a folder preserves its custom training group', () => {
+  assert.equal(pairGroup('/sky','/sky','night1','capture_hash'), 'night1');
+  assert.equal(pairGroup('/sky','/sky','','capture_hash'), 'capture_hash');
+  assert.equal(pairGroup('/sky','/elsewhere','night1','capture_other'), 'capture_other');
+});
+
+test('folder workbench drops a scan from an obsolete folder or connection', async () => {
+  let context='a', complete;
+  const scan=createPairScanner((path, options) => {
+    assert.equal(path,'/api/pairs/scan'); assert.equal(options.json.folder,'/capture');
+    return new Promise(resolve=>{complete=resolve;});
+  },()=>context);
+  const old=scan('/capture'); context='b'; complete({files:[]});
+  assert.equal(await old,null);
+  const current=scan('/capture'); complete({files:[]}); assert.deepEqual(await current,{files:[]});
+});
+
+test('known device labels are not assigned to the opposite training role', () => {
+  const files=[{name:'p',device:'iphone'},{name:'c',device:'canon'},{name:'u',device:'unknown'}];
+  assert.deepEqual(pairOptions(files,'iphone').map(f=>f.name),['p','u']);
+  assert.deepEqual(pairOptions(files,'canon').map(f=>f.name),['c','u']);
+});
 
 test('alignment is bound to both the visible session and connection epoch', () => {
   const state = {session: {id:'s1'}, alignment:{session_id:'s1', epoch:'e1'}};

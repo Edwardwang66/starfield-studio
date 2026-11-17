@@ -83,6 +83,22 @@ function studyComparisonFields(values) {
   return result;
 }
 
+function createPairScanner(request, getContext) {
+  return async folder => {
+    const context = getContext();
+    const report = await request('/api/pairs/scan', {method: 'POST', json: {folder}});
+    return context === getContext() ? report : null;
+  };
+}
+
+function pairOptions(files, device) {
+  return files.filter(file => file.device === device || file.device === 'unknown');
+}
+
+function pairGroup(previousFolder, folder, current, suggested) {
+  return previousFolder === folder && current.trim() ? current.trim() : suggested;
+}
+
 function alignmentContext(state) {
   if (!state || !state.session || !state.alignment || state.alignment.session_id !== state.session.id) throw new Error('Connect to the active session before aligning.');
   return {session_id: state.session.id, epoch: state.alignment.epoch};
@@ -93,7 +109,7 @@ function sameAlignmentContext(context, state) {
   catch (_) { return false; }
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress, createBenchmarkLoader, benchmarkStatus, studyComparisonFields, alignmentContext, sameAlignmentContext };
+if (typeof module !== 'undefined' && module.exports) module.exports = { pairGroup, createPairScanner, pairOptions, createClient, safeAssetUrl, describeError, summarizeFrames, formatMetricNumber, pairingAddress, createBenchmarkLoader, benchmarkStatus, studyComparisonFields, alignmentContext, sameAlignmentContext };
 
 if (typeof document !== 'undefined') {
   (() => {
@@ -546,6 +562,7 @@ if (typeof document !== 'undefined') {
       renderDevice('canon', 'Waiting for USB camera detection');
       renderDevice('iphone', 'Waiting for the first phone image');
       const canon = state.devices && state.devices.canon || {};
+      $('canon-folder-recovery').hidden = canon.error_code !== 'usb_claim';
       const ports = (canon.devices || []).filter(device => device.canon);
       const oldPort = $('canon-port').value;
       const signature = ports.map(device => device.port + device.model).join('|');
@@ -660,6 +677,14 @@ if (typeof document !== 'undefined') {
       void action($('capture-button'), () => api('/api/canon/start', { method: 'POST', json: { frames: Number($('canon-frames').value), interval_seconds: Number($('canon-interval').value), port: $('canon-port').value || null } }), 'Capture requested. Check device status and the session log for progress.');
     });
     $('stop-button').addEventListener('click', event => void action(event.currentTarget, () => api('/api/canon/stop', { method: 'POST', json: {} }), 'Camera stop requested.'));
+    $('canon-folder-recovery').addEventListener('click', event => void action(event.currentTarget, async () => {
+      const status = await api('/api/canon/stop', {method: 'POST', json: {}});
+      if (status.running) throw new Error('Canon is still stopping. Wait, then select folder sync again.');
+      $('folder-sync-details').open = true;
+      $('watch-device').value = 'canon';
+      $('watch-path').focus();
+      message('Open EOS Utility and set a download folder. Enter that same folder here, start sync, then take a new photo in EOS Utility. Keep Studio direct capture stopped.');
+    }));
     $('diagnostic-button').addEventListener('click', event => void action(event.currentTarget, async () => {
       $('diagnostic-result').hidden = false;
       $('diagnostic-result').textContent = 'Checking drivers and Mac USB devices. This may take about 20 seconds…';
@@ -816,6 +841,90 @@ if (typeof document !== 'undefined') {
         $('upload-progress').textContent = `${done} / ${files.length} files uploaded${failed ? `; ${failed} failed—see the notice for details` : ''}. See the list below for stacking progress.`;
         if (!failed) { droppedFiles = null; $('upload-files').value = ''; message(`${done} files uploaded and queued for processing.`); }
       } finally { button.disabled = false; $('upload-files').disabled = false; $('upload-device').disabled = false; void poll(); }
+    });
+
+    let pairReport = null, pairVersion = 0, pairBusy = false, pairBlobs = [], pairGroupFolder = '';
+    const pairContext = () => `${generation}:${pairVersion}:${$('pair-folder').value}`;
+    const scanPairFolder = createPairScanner(api, pairContext);
+    function clearPairResult() {
+      for (const url of pairBlobs) URL.revokeObjectURL(url);
+      pairBlobs = []; $('simple-pair-results').replaceChildren();
+    }
+    function updatePairButton() {
+      $('simple-pair-run').disabled = pairBusy || !pairReport || !$('simple-pair-phone').value || !$('simple-pair-canon').value ||
+        $('simple-pair-phone').value === $('simple-pair-canon').value || !$('simple-pair-confirm').checked;
+    }
+    $('advanced-toggle').addEventListener('click', () => {
+      const show = $('advanced-workspace').hidden;
+      $('advanced-workspace').hidden = !show; $('advanced-sidebar').hidden = !show;
+      $('workspace').classList.toggle('simple-workspace', !show);
+      $('advanced-toggle').textContent = show ? 'Hide advanced workspace' : 'Show advanced workspace';
+      $('advanced-toggle').setAttribute('aria-expanded', String(show));
+    });
+    $('pair-folder').addEventListener('input', () => {
+      pairVersion++; pairReport = null; clearPairResult();
+      for (const id of ['simple-pair-phone', 'simple-pair-canon']) $(id).replaceChildren(new Option('Scan the folder first', ''));
+      $('simple-pair-confirm').checked = false;
+      $('simple-pair-status').textContent = 'Scan this folder after both transfers finish.'; updatePairButton();
+    });
+    $('pair-scan-form').addEventListener('submit', async event => {
+      event.preventDefault(); if (pairBusy) return;
+      pairVersion++; pairReport = null; clearPairResult(); updatePairButton();
+      const context = pairContext();
+      $('simple-pair-status').textContent = 'Reading filenames and camera metadata…';
+      try {
+        const report = await scanPairFolder($('pair-folder').value.trim());
+        if (!report) return;
+        pairReport = report;
+        $('simple-pair-group').value = pairGroup(pairGroupFolder, report.folder, $('simple-pair-group').value, report.suggested_group_id);
+        pairGroupFolder = report.folder;
+        for (const [id, device] of [['simple-pair-phone','iphone'], ['simple-pair-canon','canon']]) {
+          const files = pairOptions(report.files, device);
+          $(id).replaceChildren(new Option('Choose a photo', ''), ...files.map(file => new Option(
+            `${file.name} · ${file.model || (file.device === 'unknown' ? 'Unknown device — verify manually' : file.device)}${file.captured_at_exif ? ' · '+file.captured_at_exif : ''}`, file.name)));
+          if (files.length === 1 && files[0].device === device) $(id).value = files[0].name;
+        }
+        $('simple-pair-confirm').checked = false;
+        $('simple-pair-status').textContent = `${report.files.length} photos found. Choose one from each device.${report.skipped.length ? ' Skipped: '+report.skipped.map(file => file.name+': '+file.reason).join('; ') : ''}`;
+      } catch (error) { if (context === pairContext()) { $('simple-pair-status').textContent = error.message; handleError(error); } }
+      finally { updatePairButton(); }
+    });
+    for (const id of ['simple-pair-phone', 'simple-pair-canon', 'simple-pair-group']) $(id).addEventListener('change', () => {
+      pairVersion++; clearPairResult(); $('simple-pair-confirm').checked = false; updatePairButton();
+    });
+    $('simple-pair-confirm').addEventListener('change', updatePairButton);
+    $('simple-pair-form').addEventListener('submit', async event => {
+      event.preventDefault(); if (pairBusy || !pairReport || $('simple-pair-run').disabled) return;
+      const phone = pairReport.files.find(file => file.name === $('simple-pair-phone').value);
+      const canon = pairReport.files.find(file => file.name === $('simple-pair-canon').value);
+      if (!phone || !canon) return;
+      const context = pairContext(); pairBusy = true; clearPairResult();
+      const controls = ['pair-folder','pair-scan','simple-pair-phone','simple-pair-canon','simple-pair-group','simple-pair-confirm'];
+      for (const id of controls) $(id).disabled = true;
+      updatePairButton(); $('simple-pair-status').textContent = 'Copying originals, matching stars and cropping the shared view. Keep this page open…';
+      try {
+        const result = await api('/api/pairs/build', {method: 'POST', json: {
+          folder: pairReport.folder, phone, canon, group_id: $('simple-pair-group').value.trim(), confirm_pair: true
+        }});
+        if (context !== pairContext()) return;
+        $('simple-pair-status').textContent = `Saved · ${result.matched_stars} matched stars · fit RMS ${formatMetricNumber(result.fit_rms_px)} px · ${result.output_height_width[1]} × ${result.output_height_width[0]} px. Review the target before training.`;
+        const path = document.createElement('input'); path.value = result.output_folder; path.readOnly = true; path.setAttribute('aria-label', 'Saved pair folder');
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'secondary'; button.textContent = 'Copy folder path';
+        button.addEventListener('click', () => void copy(result.output_folder, 'Pair folder path'));
+        const gallery = document.createElement('div'); gallery.className = 'research-gallery';
+        $('simple-pair-results').append(path, button, gallery);
+        const labels = ['Phone input', 'Canon target candidate', 'Alignment overlay'];
+        for (const [index, url] of result.preview_urls.entries()) {
+          if (!url.startsWith('/api/pairs/file?')) throw new Error('Unexpected preview URL. Outputs are saved in the folder above.');
+          const blob = await api(url, {responseType: 'blob'});
+          if (context !== pairContext()) return;
+          const objectUrl = URL.createObjectURL(blob); pairBlobs.push(objectUrl);
+          const figure = document.createElement('figure'), image = document.createElement('img'), caption = document.createElement('figcaption');
+          image.src = objectUrl; image.alt = labels[index]; caption.textContent = labels[index]+' · display stretch';
+          figure.append(image, caption); gallery.append(figure);
+        }
+      } catch (error) { if (context === pairContext()) { $('simple-pair-status').textContent = error.message; handleError(error); } }
+      finally { pairBusy = false; for (const id of controls) $(id).disabled = false; updatePairButton(); }
     });
 
     if (token) { $('auth-modal').hidden = true; void poll(); } else openAuth();

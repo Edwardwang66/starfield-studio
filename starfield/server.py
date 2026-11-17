@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .devices import CanonCapture, StableFolderWatcher, IMAGE_SUFFIXES
 from .processing import LiveStack
 from .alignment_api import AlignmentState, install_alignment_routes
+from .pairs_api import install_pair_routes
 
 MAX_UPLOAD = 256 * 1024 * 1024
 MAX_FRAMES = 4096
@@ -425,6 +426,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
     app = FastAPI(title='Starfield Studio', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.hub = hub
     install_alignment_routes(app, hub, atomic_json)
+    install_pair_routes(app)
     uploads = asyncio.Semaphore(2)
 
     @app.middleware('http')
@@ -481,7 +483,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
         report['captured_at'] = now()
         # Deliberately omit tokens, frame filenames and acquisition directories.
         report['canon'] = {k: v for k, v in hub.canon.status().items()
-                           if k in ('state', 'devices', 'selected_port', 'model', 'checked_at')}
+                           if k in ('state', 'devices', 'selected_port', 'model', 'checked_at', 'last_operation', 'error_code')}
         report['iphone'] = hub.state()['devices']['iphone']
         return report
 
@@ -626,7 +628,7 @@ def create_app(data_dir=None, token=None, max_side=2048):
         if not IDENTIFIER.fullmatch(frame_id) or not IDENTIFIER.fullmatch(session_id):
             raise HTTPException(422, 'Invalid frame or session identifier')
         if len(filename) > 240 or '/' in filename or '\\' in filename or Path(filename).suffix.lower() not in IMAGE_SUFFIXES:
-            raise HTTPException(422, 'Use a RAW, TIFF, PNG or JPEG filename without directory components.')
+            raise HTTPException(422, 'Use a RAW, TIFF, PNG, JPEG or HEIC filename without directory components.')
         if captured_at and len(captured_at) > 100:
             raise HTTPException(422, 'Invalid capture timestamp')
         claimed = request.headers.get('x-content-sha256')

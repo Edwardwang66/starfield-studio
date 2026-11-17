@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 from typing import Callable
 
-IMAGE_SUFFIXES = {".cr3", ".cr2", ".dng", ".tif", ".tiff", ".jpg", ".jpeg", ".png"}
+IMAGE_SUFFIXES = {".cr3", ".cr2", ".dng", ".tif", ".tiff", ".jpg", ".jpeg", ".png", ".heic", ".heif"}
 FileCallback = Callable[[Path], None]
 
 
@@ -161,6 +161,9 @@ class CanonCapture(_Adapter):
         return executable
 
     def _run(self, args, timeout):
+        operation = ('capture' if '--capture-image-and-download' in args else
+                     'probe' if '--summary' in args else 'discover' if '--auto-detect' in args else 'driver')
+        self._update(last_operation=operation, error_code=None)
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    shell=False, env={**os.environ, 'LC_ALL': 'C'}, encoding='utf-8', errors='replace')
         with self._lock:
@@ -168,9 +171,16 @@ class CanonCapture(_Adapter):
         try:
             output, error = process.communicate(timeout=timeout)
             if process.returncode:
-                detail = (error or output or "gphoto2 failed").strip()[-1500:]
-                if any(term in detail.lower() for term in ('claim', 'busy', 'lock', '-53')):
-                    detail += '\nUSB control is busy. Quit EOS Utility, Image Capture, and other tethering apps, then reconnect the Canon data cable. To use EOS Utility, stop direct capture and use folder sync instead.'
+                raw = '\n'.join(part.strip() for part in (error, output) if part and part.strip()) or 'gphoto2 failed'
+                detail = raw[-1500:]
+                claim = any(term in raw.lower() for term in ('could not claim', 'claim interface', '-53', 'device or resource busy'))
+                self._update(error_code='usb_claim' if claim else 'camera_command')
+                if claim:
+                    detail += ('\nUSB access failed; this message does not identify which process owns the camera. '
+                               'A successful Detect only verifies access at that instant. macOS may reclaim the device before capture. '
+                               'Stop capture, quit EOS Utility / Image Capture / Photos and other tethering apps, reconnect the camera, '
+                               'then refresh Detect and its USB port. If it persists, use EOS Utility to capture/download and Studio '
+                               'Sync from a folder to receive images. Do not run direct capture alongside EOS Utility.')
                 raise RuntimeError(detail)
             return output
         except subprocess.TimeoutExpired:
@@ -195,6 +205,8 @@ class CanonCapture(_Adapter):
 
     @staticmethod
     def _select(devices, port=None):
+        if port and not any(d['canon'] and d['port'] == port for d in devices):
+            raise RuntimeError('USB port changed or disappeared. Select a current Canon port after Detect camera; do not reuse a port from before reconnecting.')
         candidates = [d for d in devices if d['canon'] and (not port or d['port'] == port)]
         if len(candidates) != 1:
             raise RuntimeError('Select one detected Canon USB port. No unique Canon was selected. Check the data cable, power, and USB mode: Photo Import/Remote Control. If macOS sees the camera but the driver does not, update gphoto2/libgphoto2 or use EOS Utility folder sync.')
@@ -238,8 +250,10 @@ class CanonCapture(_Adapter):
             count = 0
             try:
                 device = self._select(self._discover(executable), port)
-                self._probe(executable, device)
-                self._update(state='capturing', message='Capturing from Canon')
+                # Do not claim/release USB in a separate --summary process here.
+                # A probe cannot reserve ownership for the following capture.
+                self._update(selected_port=device['port'], model=device['model'], checked_at=None,
+                             state='connecting', message='Opening Canon for capture; transfer is not verified yet.')
                 while not self._stop.is_set() and (frames == 0 or count < frames):
                     # %C preserves camera-provided extension; %n disambiguates RAW+JPEG.
                     prefix = f"canon_{uuid.uuid4().hex}"
@@ -249,6 +263,7 @@ class CanonCapture(_Adapter):
                     downloaded = sorted(p for p in directory.glob(prefix + "_*") if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file() and p.stat().st_size)
                     if not downloaded:
                         raise RuntimeError("Camera reported success but no supported file was downloaded.")
+                    self._update(state='capturing', checked_at=time.time(), message='Canon capture and download verified.')
                     for path in downloaded:
                         on_file(path)
                         self._delivered(path)
