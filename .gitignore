@@ -18,3 +18,5 @@ xcuserdata/
 *.DNG
 *.CR3
 *.cr3
+dataset_iphone14pro/
+research/noise_low_light/checkpoints/
