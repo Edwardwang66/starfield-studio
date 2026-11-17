@@ -39,12 +39,17 @@ def main() -> None:
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--patch-size", type=int, default=128)
+    parser.add_argument("--max-side", type=int, default=1024)
     parser.add_argument("--output", default="research/noise_low_light/checkpoints/denoiser.pt")
     args = parser.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    train_set = SelfSupervisedDngDataset(args.manifest, "train", args.patch_size)
-    val_set = SelfSupervisedDngDataset(args.manifest, "validation", args.patch_size)
+    train_set = SelfSupervisedDngDataset(
+        args.manifest, "train", args.patch_size, max_side=args.max_side
+    )
+    val_set = SelfSupervisedDngDataset(
+        args.manifest, "validation", args.patch_size, max_side=args.max_side
+    )
     train_loader = DataLoader(train_set, batch_size=args.batch_size, shuffle=True)
     val_loader = DataLoader(val_set, batch_size=args.batch_size)
     model = ResidualDenoiser().to(device)

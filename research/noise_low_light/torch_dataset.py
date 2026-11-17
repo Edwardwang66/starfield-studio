@@ -10,7 +10,7 @@ import torch
 from torch.utils.data import Dataset
 
 
-def read_linear_rgb(path: str | Path) -> np.ndarray:
+def read_linear_rgb(path: str | Path, max_side: int = 1024) -> np.ndarray:
     """Decode a DNG to float32 RGB in [0, 1] without display auto-brightening."""
     import rawpy
 
@@ -22,7 +22,17 @@ def read_linear_rgb(path: str | Path) -> np.ndarray:
             no_auto_bright=True,
             use_camera_wb=False,
         )
-    return image.astype(np.float32) / 65535.0
+    image = image.astype(np.float32) / 65535.0
+    if max(image.shape[:2]) > max_side:
+        import cv2
+
+        scale = max_side / max(image.shape[:2])
+        image = cv2.resize(
+            image,
+            (round(image.shape[1] * scale), round(image.shape[0] * scale)),
+            interpolation=cv2.INTER_AREA,
+        )
+    return image
 
 
 def _to_chw(image: np.ndarray) -> torch.Tensor:
@@ -44,6 +54,7 @@ class SelfSupervisedDngDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
         patch_size: int = 128,
         patches_per_image: int = 8,
         seed: int = 0,
+        max_side: int = 1024,
     ) -> None:
         self.rows: list[dict[str, str]] = []
         manifest_path = Path(manifest)
@@ -57,6 +68,11 @@ class SelfSupervisedDngDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
         self.patch_size = patch_size
         self.patches_per_image = patches_per_image
         self.seed = seed
+        self.max_side = max_side
+        self.cache = {
+            row["path"]: read_linear_rgb(row["path"], max_side)
+            for row in self.rows
+        }
         self.group_paths: dict[str, list[str]] = {}
         for row in self.rows:
             self.group_paths.setdefault(row["capture_group"], []).append(row["path"])
@@ -67,11 +83,11 @@ class SelfSupervisedDngDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         row = self.rows[index % len(self.rows)]
         rng = np.random.default_rng(self.seed + index)
-        source = read_linear_rgb(row["path"])
+        source = self.cache[row["path"]]
         peers = [p for p in self.group_paths[row["capture_group"]] if p != row["path"]]
         if not peers:
             raise ValueError("Each capture group needs at least two frames")
-        target = np.mean([read_linear_rgb(path) for path in peers], axis=0)
+        target = np.mean([self.cache[path] for path in peers], axis=0)
         if source.shape != target.shape:
             raise ValueError(f"Shape mismatch in capture group {row['capture_group']}")
         height, width, _ = source.shape
