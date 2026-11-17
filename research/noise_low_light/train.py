@@ -43,7 +43,12 @@ def main() -> None:
     parser.add_argument("--output", default="research/noise_low_light/checkpoints/denoiser.pt")
     args = parser.parse_args()
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
     train_set = SelfSupervisedDngDataset(
         args.manifest, "train", args.patch_size, max_side=args.max_side
     )
