@@ -1,0 +1,19 @@
+[project]
+name = "system-eval"
+version = "0.1.0"
+description = "ECE253 phone star-field restoration: system-level downstream evaluation (B -> N -> I -> star detection)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy",
+    "scipy",
+    "tifffile",
+    "imagecodecs",
+    "opencv-python-headless",
+    "pandas",
+    "matplotlib",
+    "sep",
+    "photutils",
+    "astropy",
+    "rawpy>=0.28.0",
+    "onnxruntime-directml>=1.24.4",
+]
