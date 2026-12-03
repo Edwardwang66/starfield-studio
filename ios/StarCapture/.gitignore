@@ -1,7 +1,0 @@
-.DS_Store
-.build/
-.build-ios/
-__pycache__/
-*.pyc
-xcuserdata/
-*.xcuserstate

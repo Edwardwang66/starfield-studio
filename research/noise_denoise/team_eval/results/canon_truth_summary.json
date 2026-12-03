@@ -1,0 +1,101 @@
+{
+ "threshold": 13.923192748188988,
+ "frames": {
+  "IMG_4119": {
+   "split": "test",
+   "canon_fwhm": 3.4335031019951487,
+   "valid_mp": 4.230075,
+   "n_pos": 113506,
+   "n_neg": 111684,
+   "n_truth": 622
+  },
+  "IMG_4120": {
+   "split": "test",
+   "canon_fwhm": 3.268626262112638,
+   "valid_mp": 4.708595,
+   "n_pos": 84293,
+   "n_neg": 82107,
+   "n_truth": 314
+  },
+  "IMG_4121": {
+   "split": "test",
+   "canon_fwhm": 2.768845601625495,
+   "valid_mp": 5.333027,
+   "n_pos": 101952,
+   "n_neg": 99728,
+   "n_truth": 627
+  },
+  "IMG_4127": {
+   "split": "test",
+   "canon_fwhm": 2.06189396749874,
+   "valid_mp": 4.924811,
+   "n_pos": 76751,
+   "n_neg": 74913,
+   "n_truth": 177
+  },
+  "IMG_4130": {
+   "split": "test",
+   "canon_fwhm": 3.8283608177529866,
+   "valid_mp": 3.819016,
+   "n_pos": 57762,
+   "n_neg": 57903,
+   "n_truth": 201
+  },
+  "IMG_4131": {
+   "split": "test",
+   "canon_fwhm": 3.4198701916439247,
+   "valid_mp": 3.825562,
+   "n_pos": 75138,
+   "n_neg": 73721,
+   "n_truth": 103
+  },
+  "IMG_4135": {
+   "split": "test",
+   "canon_fwhm": 7.3426275674971,
+   "valid_mp": 2.497457,
+   "n_pos": 11975,
+   "n_neg": 11932,
+   "n_truth": 194
+  },
+  "IMG_4144": {
+   "split": "test",
+   "canon_fwhm": 3.3796836781341595,
+   "valid_mp": 3.119779,
+   "n_pos": 59182,
+   "n_neg": 58301,
+   "n_truth": 47
+  },
+  "IMG_4109": {
+   "split": "val",
+   "canon_fwhm": 3.29855631609885,
+   "valid_mp": 4.690837,
+   "n_pos": 63593,
+   "n_neg": 61514,
+   "n_truth": 294
+  },
+  "IMG_4114": {
+   "split": "val",
+   "canon_fwhm": 2.580901087066089,
+   "valid_mp": 2.753268,
+   "n_pos": 24837,
+   "n_neg": 23632,
+   "n_truth": 45
+  },
+  "IMG_4115": {
+   "split": "val",
+   "canon_fwhm": 3.1498532928865646,
+   "valid_mp": 1.398123,
+   "n_pos": 26217,
+   "n_neg": 25866,
+   "n_truth": 32
+  },
+  "IMG_4117": {
+   "split": "val",
+   "canon_fwhm": 3.4274796136527526,
+   "valid_mp": 2.797149,
+   "n_pos": 30110,
+   "n_neg": 29001,
+   "n_truth": 87
+  }
+ }
+}

@@ -2,21 +2,18 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-.test-tmp/
-.runtime/
-data/
-*.egg-info/
 .DS_Store
 .env
 .env.*
 !.env.example
-build/
-DerivedData/
-xcuserdata/
-*.xcuserstate
+*.egg-info/
+# data and outputs stay outside the repository
+data/
+out/
 *.dng
 *.DNG
 *.CR3
 *.cr3
+*.tiff
 dataset_iphone14pro/
 research/noise_low_light/checkpoints/

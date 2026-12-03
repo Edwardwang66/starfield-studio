@@ -1,0 +1,5 @@
+cfg,fa_for_raw_snr50,fa_for_ours_snr50,fa_for_raw_found,fa_for_ours_found
+none+none,1.0,inf,1.0,inf
+none+wglob,1.732,inf,1.366,inf
+none+gxdec,1.366,inf,3.533,inf
+none+gxflux,1.732,inf,4.481,inf
