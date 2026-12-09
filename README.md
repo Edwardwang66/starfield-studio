@@ -53,3 +53,7 @@ The RAW files are not in this repository. Scripts read the dataset location from
 This repository first held the capture console used to collect the paired data (Mac app, iPhone app, alignment tools).
 That code was removed from `main` once the dataset was complete; it remains in the git history before the commit
 "Keep only the ECE 253 project".
+
+## Reproduce
+
+The reproduction package is in [`research/repro/`](research/repro/): code, dataset, uv environment, results.
