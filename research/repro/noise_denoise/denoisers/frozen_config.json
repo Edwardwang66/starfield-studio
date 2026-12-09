@@ -1,0 +1,22 @@
+{
+ "conventional": "starletw_k5",
+ "ai": [
+  "cnn_s0",
+  "cnn_s1",
+  "cnn_s2"
+ ],
+ "modified": "starlet_k4",
+ "supplementary": [
+  "gauss",
+  "cnnflux_s0_sig2",
+  "cnnflux_s1_sig2",
+  "cnnflux_s2_sig2"
+ ],
+ "selection_rule": "best E1 dm on val among guardrail passers; ties (<0.01 mag) -> 6px resolved -> E2",
+ "fa_rule": "symmetric: detections on D(-Y) > 30 px from real stars <= 1/MP",
+ "code_sha256": {
+  "protocol.py": "81201491508f8b8a",
+  "starlet.py": "072025bfdfa90301",
+  "train_noise_cnn.py": "11b13d68b6519a7b"
+ }
+}
