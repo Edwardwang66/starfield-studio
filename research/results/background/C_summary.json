@@ -1,0 +1,53 @@
+{
+ "n_pairs": 11,
+ "median": {
+  "C0_agree_std": {
+   "graxpert": 8.7515,
+   "none": 5.8521,
+   "poly2": 11.3689,
+   "poly2_tps": 10.0796
+  },
+  "C0_r": {
+   "graxpert": 0.3443,
+   "none": 0.8106,
+   "poly2": 0.146,
+   "poly2_tps": 0.1128
+  },
+  "C0_phone_flat": {
+   "graxpert": 3.6696,
+   "none": 6.4184,
+   "poly2": 4.6893,
+   "poly2_tps": 2.2651
+  },
+  "C0_canon_flat": {
+   "graxpert": 9.8507,
+   "none": 9.8507,
+   "poly2": 9.8507,
+   "poly2_tps": 9.8507
+  },
+  "C1_noflat_resid": {
+   "graxpert": 4.4119,
+   "none": 5.6963,
+   "poly2": 5.3684,
+   "poly2_tps": 4.8681
+  },
+  "C1_noflat_r": {
+   "graxpert": 0.8881,
+   "none": 0.8106,
+   "poly2": 0.8332,
+   "poly2_tps": 0.8734
+  },
+  "C1_flat_resid": {
+   "graxpert": 7.732,
+   "none": 7.0414,
+   "poly2": 7.1682,
+   "poly2_tps": 7.2982
+  },
+  "C1_flat_r": {
+   "graxpert": 0.21,
+   "none": 0.56,
+   "poly2": 0.5812,
+   "poly2_tps": 0.4869
+  }
+ }
+}

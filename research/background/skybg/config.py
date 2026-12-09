@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]                      # research/background
-REPO = ROOT.parents[1]                                          # the repro/ folder
+REPO = ROOT.parent                                              # research/ (holds data/, out/)
 OUT = Path(os.environ.get("SKYBG_OUT", REPO / "out" / "background"))
 OUT.mkdir(parents=True, exist_ok=True)
 DATA = Path(os.environ.get("SKYBG_DATA", REPO / "data" / "photo_aligned"))
@@ -14,7 +14,7 @@ def _gx_model():
     """GraXpert BGE 1.0.1: SKYBG_GX_MODEL, else the copy made by `reproduce.py model`, else GraXpert's own folder."""
     if os.environ.get("SKYBG_GX_MODEL"):
         return Path(os.environ["SKYBG_GX_MODEL"])
-    local = REPO / "research" / "downstream_eval" / "models" / "bge-1.0.1" / "model.onnx"
+    local = REPO / "downstream_eval" / "models" / "bge-1.0.1" / "model.onnx"
     if local.exists():
         return local
     return Path(os.environ.get("LOCALAPPDATA", "")) / "GraXpert" / "GraXpert" / "bge-ai-models" / "1.0.1" / "model.onnx"

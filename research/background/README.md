@@ -17,7 +17,7 @@ background accuracy experiments (Table 4, Figs. 8-9). All methods work on the lu
 | `report.py` | collects the summaries into `REPORT.md` |
 | `check_gx.py` | compares `skybg/gx.py` with an official GraXpert installation (optional; needs GraXpert's Python) |
 
-Run from the `repro/` folder: `uv run reproduce.py model` (GraXpert BGE model), then
+Run from the `research/` folder: `uv run reproduce.py model` (GraXpert BGE model), then
 `uv run reproduce.py background`. Outputs go to `out/background/`; the reference outputs are in
 `results/background/`. Table 4 uses the background error "of variation" for A and B and the aperture flux change
 for A.

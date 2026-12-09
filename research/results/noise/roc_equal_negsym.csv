@@ -1,0 +1,11 @@
+cfg,fa_for_raw_snr50,fa_for_ours_snr50,fa_for_raw_found,fa_for_ours_found
+none+none,1.0,2.786,1.0,23.654
+none+starletw_k5,1.732,3.533,1.732,inf
+none+starlet_k4,0.416,1.0,0.259,1.0
+none+cnn_s0,0.669,1.732,0.204,2.786
+none+cnn_s1,1.0,2.786,0.416,2.786
+none+cnn_s2,1.077,2.786,0.328,2.786
+none+cnnflux_s0_sig2,0.416,1.732,0.259,2.197
+none+cnnflux_s1_sig2,0.669,1.732,0.204,1.732
+none+cnnflux_s2_sig2,0.669,2.197,0.204,2.197
+none+gauss,2.197,4.481,1.0,4.481

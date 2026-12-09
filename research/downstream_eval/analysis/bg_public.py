@@ -5,13 +5,13 @@ Data: Parisot, AstroSmartphoneDataset v1.0.0, Zenodo 10.5281/zenodo.14933725, CC
 (seed 253, filters: moon/planet close-ups, sky < 50 %, near duplicates), already linearised by inverse sRGB and
 resized to 1008 x 756 (E:/ece253/work/ext_lin/*.npz, scripts/05_external.py).
 
-Test (same as E:/ece253/repro/run_B.py): per image, add a known smooth gradient G (5 families x 6 draws, peak-to-peak
+Test (same as background/run_B.py): per image, add a known smooth gradient G (5 families x 6 draws, peak-to-peak
 20-80 % of the image's sky level), estimate the background before and after, and score how well the estimated
 change recovers G:  err = std(dB - G) / std(G) in %, offset removed, on every 4th pixel of the whole frame. The star
 mask is computed once on the original image. Methods and parameters are those of the paper, unchanged; run once.
 
 Set BG_PUBLIC_BENCH to the folder holding benchmark/external_manifest.csv and work/ext_lin/*.npz, then
-  uv run python research/downstream_eval/analysis/bg_public.py      -> out/public_bg/cases.csv, summary.json
+  uv run python downstream_eval/analysis/bg_public.py      -> out/public_bg/cases.csv, summary.json
 """
 import json
 import os
@@ -21,8 +21,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 os.environ.setdefault("SKYBG_ORT_THREADS", "1")
-REPO = Path(__file__).resolve().parents[3]
-REPRO = REPO / "research" / "background"
+REPO = Path(__file__).resolve().parents[2]          # research/
+REPRO = REPO / "background"
 sys.path.insert(0, str(REPRO))
 import numpy as np
 import pandas as pd

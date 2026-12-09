@@ -9,7 +9,7 @@ Each case is regenerated exactly as the repro scripts do (same seeds and draw or
 values in the case tables; the script checks that. Panels: the true background (A) or the injected gradient (B),
 and each method's estimate (A) or estimated change (B), all minus their mean, on one diverging colour scale per row.
 
-usage (from repro/): uv run python research/downstream_eval/analysis/bg_examples.py
+usage (from research/): uv run python downstream_eval/analysis/bg_examples.py
 -> out/figures/bg_ab/*.png, bg_ab.json
 """
 import json
@@ -17,8 +17,8 @@ import os
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-REPRO = REPO / "research" / "background"
+REPO = Path(__file__).resolve().parents[2]          # research/
+REPRO = REPO / "background"
 sys.path.insert(0, str(REPRO))
 import cv2
 import matplotlib

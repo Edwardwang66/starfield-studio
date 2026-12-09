@@ -1,0 +1,11 @@
+# the repository root ignores every folder named data/: keep data/README.md, ignore the dataset itself
+!data/
+data/*
+!data/README.md
+.venv/
+out/
+downstream_eval/models/
+downstream_eval/out/
+*.onnx
+*.pt
+__pycache__/

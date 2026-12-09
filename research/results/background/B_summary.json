@@ -1,0 +1,91 @@
+{
+ "n_frames": 20,
+ "n_cases": 600,
+ "median": {
+  "err": {
+   "graxpert": 24.4558,
+   "poly2": 7.7135,
+   "poly2_tps": 2.3587,
+   "v:graxpert_area": 21.1736,
+   "v:graxpert_maskmed": 23.0222,
+   "v:graxpert_maskmed+poly2": 15.0242,
+   "v:poly2_tps_deepmask": 2.8309
+  },
+  "err_sky": {
+   "graxpert": 2.4462,
+   "poly2": 0.7256,
+   "poly2_tps": 0.2317,
+   "v:graxpert_area": 2.2163,
+   "v:graxpert_maskmed": 2.3553,
+   "v:graxpert_maskmed+poly2": 1.5375,
+   "v:poly2_tps_deepmask": 0.2722
+  }
+ },
+ "mean": {
+  "err": {
+   "graxpert": 25.7306,
+   "poly2": 16.7106,
+   "poly2_tps": 2.6497,
+   "v:graxpert_area": 23.1097,
+   "v:graxpert_maskmed": 24.4784,
+   "v:graxpert_maskmed+poly2": 16.0753,
+   "v:poly2_tps_deepmask": 3.1462
+  },
+  "err_sky": {
+   "graxpert": 2.6288,
+   "poly2": 1.9461,
+   "poly2_tps": 0.2698,
+   "v:graxpert_area": 2.3133,
+   "v:graxpert_maskmed": 2.4438,
+   "v:graxpert_maskmed+poly2": 1.6052,
+   "v:poly2_tps_deepmask": 0.3199
+  }
+ },
+ "by_family_err": {
+  "bowl": {
+   "graxpert": 26.582,
+   "poly2": 0.551,
+   "poly2_tps": 2.257,
+   "v:graxpert_area": 24.008,
+   "v:graxpert_maskmed": 26.196,
+   "v:graxpert_maskmed+poly2": 16.669,
+   "v:poly2_tps_deepmask": 2.957
+  },
+  "dome": {
+   "graxpert": 20.795,
+   "poly2": 21.895,
+   "poly2_tps": 2.296,
+   "v:graxpert_area": 17.4,
+   "v:graxpert_maskmed": 18.986,
+   "v:graxpert_maskmed+poly2": 12.693,
+   "v:poly2_tps_deepmask": 2.611
+  },
+  "grf": {
+   "graxpert": 28.349,
+   "poly2": 47.903,
+   "poly2_tps": 3.237,
+   "v:graxpert_area": 24.044,
+   "v:graxpert_maskmed": 23.876,
+   "v:graxpert_maskmed+poly2": 17.797,
+   "v:poly2_tps_deepmask": 3.596
+  },
+  "horizon": {
+   "graxpert": 23.344,
+   "poly2": 7.87,
+   "poly2_tps": 2.326,
+   "v:graxpert_area": 20.608,
+   "v:graxpert_maskmed": 22.437,
+   "v:graxpert_maskmed+poly2": 15.052,
+   "v:poly2_tps_deepmask": 2.499
+  },
+  "linear": {
+   "graxpert": 23.221,
+   "poly2": 0.434,
+   "poly2_tps": 1.754,
+   "v:graxpert_area": 20.354,
+   "v:graxpert_maskmed": 22.941,
+   "v:graxpert_maskmed+poly2": 13.78,
+   "v:poly2_tps_deepmask": 2.106
+  }
+ }
+}
