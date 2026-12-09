@@ -6,7 +6,7 @@ fainter stars found, without damaging the stars? The protocol (Sec. 3 of the rep
 an equal-false-alarm threshold (1 false peak per MP on the inverted frame), the evaluations E1 (injected faint
 stars), E2 (real stars confirmed by the Canon) and E3 (injected double stars), and six fidelity guardrails.
 
-Run everything from the `research/` folder with `uv run reproduce.py ...` (see the main README). The files here:
+Run everything from the `repro/` folder with `uv run reproduce.py ...` (see the main README). The files here:
 
 | File | Role |
 |---|---|

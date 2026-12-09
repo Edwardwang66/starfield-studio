@@ -111,7 +111,7 @@ def checks(noise, gx, chain, bg_dir=None, main_dir=None):
             add(f"{p}: bright-star flux", flux, lambda r=run, c=cfg: r.s(c, "star_flux", "paper"), "2")
             add(f"{p}: guardrails failed", g, lambda r=run, c=cfg: r.guards(c, "paper"), "")
     # ---------------------------------------------------------------- Table 2, tuning on the validation split
-    V = pd.read_csv(REPO / "downstream_eval" / "analysis" / "dblr_val_summary.csv").set_index("cfg")
+    V = pd.read_csv(REPO.parent / "downstream_eval" / "analysis" / "dblr_val_summary.csv").set_index("cfg")
     t = "Tab.2 (val)"
     for sig, ds in (("1", "+0.97"), ("1.5", "+1.07"), ("2", "+1.07")):
         add(f"{t}: gxflux sigma={sig} px, Δs50", ds, lambda c=f"none+gxflux@{sig}": float(V.loc[c, "ds50"]), "+2")

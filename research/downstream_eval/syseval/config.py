@@ -8,14 +8,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]          # research/downstream_eval
-REPO = ROOT.parent                                  # research/ (holds data/, out/, results/)
+REPO = ROOT.parents[1]                              # the repro/ folder
 # Every path can be overridden by an environment variable; the defaults follow the repository layout.
 OUT = Path(os.environ.get("SYSEVAL_OUT", REPO / "out"))                        # all runs, catalogues and reports
 DATA = Path(os.environ.get("SKYBG_DATA", REPO / "data" / "photo_aligned"))    # paired dataset (see data/README.md)
 DNG_DIR = Path(os.environ.get("SYSEVAL_DNG", REPO / "data" / "phone_dng"))    # only used if a pair has no input.tiff
-# Folder that holds the skybg package. Default: the original background package (background/), used by
-# the main run of Table 3. The noise, gx72 and chain runs used skybg_standin/ (set by their scripts).
-REPRO = Path(os.environ.get("SKYBG_REPRO", REPO / "background"))
+# Folder that holds the skybg package. Default: the original background package (research/background), used by
+# the main run of Table 3. The noise, gx72 and chain runs used research/skybg_standin (set by their scripts).
+REPRO = Path(os.environ.get("SKYBG_REPRO", REPO / "research" / "background"))
 
 # GraXpert BGE 1.0.1 model copied into the project (independent worker processes cannot see %LOCALAPPDATA%)
 os.environ.setdefault("SKYBG_GX_MODEL", str(ROOT / "models" / "bge-1.0.1" / "model.onnx"))

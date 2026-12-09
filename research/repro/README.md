@@ -5,7 +5,7 @@ Needs [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 8 
 **1. Code and environment**
 ```
 git clone https://github.com/Edwardwang66/starfield-studio
-cd starfield-studio/research
+cd starfield-studio/research/repro
 uv sync
 ```
 

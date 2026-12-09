@@ -1,4 +1,4 @@
-"""One entry point for every experiment in the report. Run it with uv from this folder (research/):
+"""One entry point for every experiment in the report. Run it with uv from this folder (research/repro/):
 
     uv run reproduce.py check             # is the dataset in place? is the GraXpert model in place?
     uv run reproduce.py model             # get the GraXpert deconvolution model (needed by the blur module)
@@ -22,11 +22,12 @@ import sys
 import time
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent
-EVAL = REPO / "downstream_eval"
-TEAM = REPO / "noise_denoise" / "team_eval"
-BG = REPO / "background"            # original background package skybg + background experiments
-STANDIN = REPO / "skybg_standin"     # re-implemented skybg used by the noise, gx72 and chain runs
+REPO = Path(__file__).resolve().parent             # research/repro: environment, data/, out/, results/
+CODE = REPO.parent                                 # research/: the code
+EVAL = CODE / "downstream_eval"
+TEAM = CODE / "noise_denoise" / "team_eval"
+BG = CODE / "background"            # original background package skybg + background experiments
+STANDIN = CODE / "skybg_standin"     # re-implemented skybg used by the noise, gx72 and chain runs
 DATA = Path(os.environ.get("SKYBG_DATA", REPO / "data" / "photo_aligned"))
 OUT = Path(os.environ.get("SYSEVAL_OUT", REPO / "out"))
 MODEL = EVAL / "models" / "deconv-stellar-1.0.0" / "model.onnx"
@@ -127,7 +128,7 @@ def need_model():
 # ----------------------------------------------------------------------------- steps
 def cmd_model(a):
     """Copy GraXpert's deconv-stellar 1.0.0 (blur) and BGE 1.0.1 (background) models into
-    downstream_eval/models (SHA-256 checked). If GraXpert has never downloaded them, run the GraXpert CLI once
+    research/downstream_eval/models (SHA-256 checked). If GraXpert has never downloaded them, run the GraXpert CLI once
     (through uvx) on a small crop, which downloads them."""
     which = getattr(a, "which", "all")
     src = ["--src", a.src] if getattr(a, "src", "") else []
@@ -238,7 +239,7 @@ def cmd_blur_symmetric(a):
 
 def cmd_main(a):
     """Table 3, background and blur rows, and the fixed-kernel run of Table 5, with the original background package
-    (background/skybg). Outputs go to out/main/ (its own Canon truth: the sky model differs from the
+    (research/background/skybg). Outputs go to out/main/ (its own Canon truth: the sky model differs from the
     stand-in). GraXpert BGE runs if its model is in place (`reproduce.py model`)."""
     need_data()
     need_model()

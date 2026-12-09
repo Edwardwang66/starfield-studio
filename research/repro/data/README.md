@@ -40,7 +40,7 @@ photo_aligned/
 
 ## Which frames each experiment uses
 
-The split is by time, fixed before the test run (`SPLITS` in `downstream_eval/syseval/config.py`):
+The split is by time, fixed before the test run (`SPLITS` in `research/downstream_eval/syseval/config.py`):
 
 | Split | Frames | Used for |
 |---|---|---|
@@ -54,7 +54,7 @@ E2 (real stars) uses the 8 test frames with a usable, untrailed Canon frame: 411
 
 The background experiments of Table 4 (`reproduce.py background`) use 20 frames from all splits: 4094, 4096, 4097,
 4098, 4100, 4102, 4103, 4105, 4109, 4110, 4114, 4115, 4117, 4120, 4121, 4132, 4135, 4137, 4138, 4144
-(`FROZEN_PAIRS` in `background/skybg/config.py`); experiment C also reads `target.tiff`.
+(`FROZEN_PAIRS` in `research/background/skybg/config.py`); experiment C also reads `target.tiff`.
 
 The simplest is to download the whole folder. The chain and noise runs alone need `run_results.json` and the 12 test
 folders (about 1 GB): `input.tiff` is enough for E1 and E3, and E2 also needs `target_noisy.tiff` and
